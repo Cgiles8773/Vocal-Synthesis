@@ -1,5 +1,6 @@
 ARPABET: https://en.wikipedia.org/wiki/ARPABET
-
+Collin - K,AA,EL,IX,EN
+         K AA1 L IH0 N
 Vowels 
 AA - balm, bot          bA
 AE - bat

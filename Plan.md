@@ -1,9 +1,12 @@
-Design Summary
-    Hidden states: Phonemes (Pronunciation units)
-    Observations: Letters (Plaintext)
-    Inference: Viterbi decoding gives the most likely phoneme sequence for input text
-    Sound generation: Each phoneme is a parametric target (Formant frequencies, noise shape, etc.), not a recorded waveform - a source-filter synthesizer renders it, with formant interpolation across phoneme boundaries to aovid choppy, monophone-style discontinuities
-    Units: Monophone-sized unit set, diphone-quality transitions (Via interpolation, not recording)
+Text -> Normalization -> POS tagging (HMM #1)
+     -> Per-word phoneme lookup (CMUdict + POS for heteronyms,
+        OR letter-to-sound HMM #2 for unknown words)
+     -> Duration assignment (lookup table)
+     -> Formant/source-filter synthesis (deterministic DSP)
+     -> Concatenation with boundary interpolation
+     -> Audio output
 
-Phase 0:
-    
+Two HMMs doing two distinct jobs
+HMM no. 1 - Part of speech tagging
+HMM no. 2 - Letter to sound
+
