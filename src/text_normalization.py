@@ -109,7 +109,7 @@ def _resolve_abbreviation(word: str) -> tuple[str, list[str]] | None:
         # Copy, since callers get their own Token and may mutate
         # candidates during disambiguation; the dict entry must stay
         # untouched for every other occurrence of this abbreviation.
-        return "ambiguous_abbreviation", list(AMBIGUOUS_ABBREVIATIONS[word])
+        return "AMBIGUOUS_ABBREVIATION", list(AMBIGUOUS_ABBREVIATIONS[word])
     return None
 
 
@@ -394,7 +394,7 @@ def disambiguate_caps_word(tokens: list[Token], index: int) -> Token:
 # and disambiguate() leaves it alone.
 DISAMBIGUATORS = {
     "SLASH_NUMBER": disambiguate_slash_number,
-    "ambiguous_abbreviation": disambiguate_ambiguous_abbreviation,
+    "AMBIGUOUS_ABBREVIATION": disambiguate_ambiguous_abbreviation,
     "CAPS_WORD": disambiguate_caps_word,
 }
 
@@ -410,23 +410,3 @@ def disambiguate(tokens: list[Token]) -> list[Token]:
         if disambiguator is not None:
             disambiguator(tokens, index)
     return tokens
-
-
-if __name__ == "__main__":
-    test_sentences = [
-        "Add 3/4 cup of flour.",
-        "The meeting is on 3/4/2024 at 3:00 PM.",
-        "Dr. Smith lives on Main St. near St. Louis.",
-        "The score was 3/4 after the first round.",
-        "NASA and the FBI released a statement.",
-        "That will be $5.50, or about 50% off.",
-        "Henry IV ruled in the 14th century.",
-        "Call me at 555-1234, it's urgent!",
-        "This is a test. No. Yes. Dr. Hello!."
-    ]
-
-    for sentence in test_sentences:
-        print(f"\n{sentence}")
-        for tok in tokenize(sentence):
-            flag = " <-- AMBIGUOUS" if len(tok.candidates) > 1 else ""
-            print(f"  {tok.pattern_name:12s} {tok.text!r:20s} candidates={tok.candidates}{flag}")
