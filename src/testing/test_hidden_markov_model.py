@@ -8,6 +8,8 @@ These use small, hand-built labeled sequences so failures point at the
 counting/normalization logic itself, independent of any corpus.
 """
 
+from itertools import product
+
 import numpy as np
 import pytest
 
@@ -51,6 +53,12 @@ class TestConstruction:
         assert hmm.A is None
         assert hmm.B is None
 
+    def test_accepts_one_shot_iterables(self):
+        # states/observations are materialized, so generators work and indices still line up.
+        hmm = HiddenMarkovModel((s for s in STATES), (o for o in OBSERVATIONS))
+        assert hmm.states == list(STATES)
+        assert hmm.observations == list(OBSERVATIONS)
+
 
 class TestTrainSupervised:
     def test_returns_self(self):
@@ -70,6 +78,20 @@ class TestTrainSupervised:
         with pytest.raises(KeyError):
             trained([[("zebra", "NN")]])
 
+    def test_no_training_data(self):
+        # Nothing to count: pi and A stay all-zero (no NaN from 0/0) and B is pure smoothing.
+        hmm = trained([])
+        np.testing.assert_array_equal(hmm.pi, 0.0)
+        np.testing.assert_array_equal(hmm.A, 0.0)
+        np.testing.assert_allclose(hmm.B, 1 / len(OBSERVATIONS))
+
+    def test_retraining_replaces_parameters(self):
+        # A second call starts from fresh counts rather than accumulating onto the first.
+        hmm = trained()
+        hmm.train_supervised([[("the", "JJ")]])
+        assert hmm.pi[hmm.state_index["JJ"]] == pytest.approx(1.0, abs=1e-10)
+        assert hmm.pi[hmm.state_index["DT"]] == 0.0
+
 
 class TestInitialDistribution:
     def test_shape_and_sum(self):
@@ -81,6 +103,16 @@ class TestInitialDistribution:
         # Every sequence starts with DT, so pi puts all its mass there.
         hmm = trained()
         assert hmm.pi[hmm.state_index["DT"]] == pytest.approx(1.0, abs=1e-10)
+
+    def test_proportional_to_first_state_counts(self):
+        hmm = trained(TINY_SEQUENCES + [[("dog", "NN")]])
+        assert hmm.pi[hmm.state_index["DT"]] == pytest.approx(3 / 4, abs=1e-10)
+        assert hmm.pi[hmm.state_index["NN"]] == pytest.approx(1 / 4, abs=1e-10)
+
+    def test_stays_zero_when_no_first_state_is_known(self):
+        pi = trained([[("dog", "NOT_A_STATE"), ("the", "DT")]]).pi
+        assert not np.isnan(pi).any()
+        np.testing.assert_array_equal(pi, 0.0)
 
     def test_ignores_sequences_with_unknown_first_state(self):
         hmm = trained([[("dog", "NOT_A_STATE")], [("the", "DT")]])
@@ -97,13 +129,22 @@ class TestTransitionMatrix:
         # (JJ never appears; VBD only ever ends a sequence).
         for row in trained().A:
             total = row.sum()
-            assert np.isclose(total, 1.0) or np.isclose(total, 0.0), f"row sum was {total}, expected ~0 or ~1"
+            assert np.isclose(total, 1.0) or np.isclose(total, 0.0), (
+                f"row sum was {total}, expected ~0 or ~1"
+            )
 
     def test_expected_transitions(self):
         hmm = trained()
         dt, nn, vbd = (hmm.state_index[s] for s in ("DT", "NN", "VBD"))
         assert hmm.A[dt, nn] == pytest.approx(1.0, abs=1e-10)
         assert hmm.A[nn, vbd] == pytest.approx(1.0, abs=1e-10)
+
+    def test_rows_normalized_by_outgoing_count(self):
+        # NN -> NN once, NN -> VBD three times.
+        hmm = trained(TINY_SEQUENCES + [[("dog", "NN"), ("cat", "NN")]])
+        nn, vbd = hmm.state_index["NN"], hmm.state_index["VBD"]
+        assert hmm.A[nn, nn] == pytest.approx(1 / 4, abs=1e-10)
+        assert hmm.A[nn, vbd] == pytest.approx(3 / 4, abs=1e-10)
 
     def test_skips_transitions_touching_unknown_states(self):
         # DT -> ? and ? -> NN are both dropped, so DT -> NN is NOT counted.
@@ -128,7 +169,18 @@ class TestEmissionMatrix:
         k = 0.5
         hmm = trained(k=k)
         expected = (2 + k) / (3 + k * len(OBSERVATIONS))
-        assert hmm.B[hmm.state_index["NN"], hmm.obs_index["dog"]] == pytest.approx(expected, abs=1e-10)
+        assert hmm.B[hmm.state_index["NN"], hmm.obs_index["dog"]] == pytest.approx(
+            expected, abs=1e-10
+        )
+
+    def test_zero_k_is_unsmoothed_mle(self):
+        # Without smoothing, a state with no data (JJ) divides 0/0, so its row is NaN.
+        with pytest.warns(RuntimeWarning):
+            hmm = trained(k=0)
+        nn = hmm.state_index["NN"]
+        assert hmm.B[nn, hmm.obs_index["dog"]] == pytest.approx(2 / 3, abs=1e-10)
+        assert hmm.B[nn, hmm.obs_index["the"]] == 0.0
+        assert np.isnan(hmm.B[hmm.state_index["JJ"]]).all()
 
     def test_observed_pair_beats_unobserved(self):
         hmm = trained()
@@ -139,3 +191,97 @@ class TestEmissionMatrix:
         # Only smoothing mass anywhere: every row is uniform.
         hmm = trained([[("dog", "NOT_A_STATE")]])
         np.testing.assert_allclose(hmm.B, 1 / len(OBSERVATIONS))
+
+
+def random_model(rng, n_states, n_obs):
+    # Random row-stochastic pi, A, B. Continuous values make ties between paths vanishingly unlikely.
+    def stochastic(*shape):
+        m = rng.random(shape)
+        return m / m.sum(axis=-1, keepdims=True)
+
+    hmm = HiddenMarkovModel(range(n_states), range(n_obs))
+    hmm.pi, hmm.A, hmm.B = (
+        stochastic(n_states),
+        stochastic(n_states, n_states),
+        stochastic(n_states, n_obs),
+    )
+    return hmm
+
+
+def path_probability(hmm, path, obs_ids):
+    p = hmm.pi[path[0]] * hmm.B[path[0], obs_ids[0]]
+    for t in range(1, len(path)):
+        p *= hmm.A[path[t - 1], path[t]] * hmm.B[path[t], obs_ids[t]]
+    return p
+
+
+def brute_force_decode(hmm, observations):
+    # Score every one of the N^T state paths and keep the best.
+    obs_ids = [hmm.obs_index[o] for o in observations]
+    paths = product(range(len(hmm.states)), repeat=len(obs_ids))
+    best = max(paths, key=lambda path: path_probability(hmm, path, obs_ids))
+    return list(best), path_probability(hmm, best, obs_ids)
+
+
+class TestDecode:
+    @pytest.mark.parametrize("seed", range(20))
+    def test_matches_brute_force(self, seed):
+        rng = np.random.default_rng(seed)
+        n_states, n_obs, length = (
+            rng.integers(2, 5),
+            rng.integers(2, 5),
+            rng.integers(1, 7),
+        )
+        hmm = random_model(rng, n_states, n_obs)
+        observations = [int(o) for o in rng.integers(0, n_obs, size=length)]
+
+        path, prob = hmm.decode(observations)
+        expected_path, expected_prob = brute_force_decode(hmm, observations)
+
+        assert path == expected_path
+        assert prob == pytest.approx(expected_prob, rel=1e-9)
+
+    def test_returned_probability_is_the_paths_probability(self):
+        hmm = random_model(np.random.default_rng(0), 3, 4)
+        observations = [0, 3, 1, 1, 2]
+        path, prob = hmm.decode(observations)
+        assert prob == pytest.approx(
+            path_probability(hmm, path, observations), rel=1e-9
+        )
+
+    def test_path_has_one_int_state_per_observation(self):
+        path, _ = trained().decode(["the", "dog", "sat"])
+        assert len(path) == 3
+        assert all(type(s) is int for s in path)
+
+    def test_single_observation_picks_best_start(self):
+        # T = 1: no transitions, so the answer is argmax over pi[s] * B[s, o].
+        hmm = random_model(np.random.default_rng(1), 4, 3)
+        path, prob = hmm.decode([2])
+        scores = hmm.pi * hmm.B[:, 2]
+        assert path == [int(scores.argmax())]
+        assert prob == pytest.approx(scores.max(), rel=1e-9)
+
+    def test_tags_trained_sentence(self):
+        hmm = trained()
+        path, _ = hmm.decode(["the", "cat", "ran"])
+        assert [hmm.states[i] for i in path] == ["DT", "NN", "VBD"]
+
+    def test_follows_backpointers_not_greedy_choice(self):
+        # Greedy per-step picks state 0 at t=0 (0.6 > 0.4), but 0 can only go to 0,
+        # which never emits "b". The best full path starts in state 1.
+        hmm = HiddenMarkovModel([0, 1], ["a", "b"])
+        hmm.pi = np.array([0.6, 0.4])
+        hmm.A = np.array([[1.0, 0.0], [0.0, 1.0]])
+        hmm.B = np.array([[1.0, 0.0], [0.5, 0.5]])
+        path, prob = hmm.decode(["a", "b"])
+        assert path == [1, 1]
+        assert prob == pytest.approx(0.4 * 0.5 * 0.5)
+
+    def test_empty_observations_raise(self):
+        with pytest.raises(ValueError):
+            trained().decode([])
+
+    def test_unknown_observation_raises(self):
+        with pytest.raises(KeyError):
+            trained().decode(["the", "zebra"])

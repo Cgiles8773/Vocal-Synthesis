@@ -36,7 +36,10 @@ class TestResolveAbbreviation:
         assert tn._resolve_abbreviation("Dr.") == ("UNAMBIGUOUS_ABBREVIATION", ["Dr"])
 
     def test_ambiguous_abbreviation_returns_both_candidates(self):
-        assert tn._resolve_abbreviation("St.") == ("AMBIGUOUS_ABBREVIATION", ["street", "saint"])
+        assert tn._resolve_abbreviation("St.") == (
+            "AMBIGUOUS_ABBREVIATION",
+            ["street", "saint"],
+        )
 
     def test_ambiguous_abbreviation_returns_a_copy_not_the_shared_list(self):
         # _resolve_abbreviation's own comment says callers get their own list
@@ -56,9 +59,19 @@ class TestPrevNextWord:
     @pytest.fixture
     def tokens(self):
         return [
-            tn.Token(text="Hello", start=0, end=5, pattern_name="WORD", candidates=["word"]),
-            tn.Token(text=",", start=5, end=6, pattern_name="PUNCT", candidates=["punctuation"]),
-            tn.Token(text="world", start=7, end=12, pattern_name="WORD", candidates=["word"]),
+            tn.Token(
+                text="Hello", start=0, end=5, pattern_name="WORD", candidates=["word"]
+            ),
+            tn.Token(
+                text=",",
+                start=5,
+                end=6,
+                pattern_name="PUNCT",
+                candidates=["punctuation"],
+            ),
+            tn.Token(
+                text="world", start=7, end=12, pattern_name="WORD", candidates=["word"]
+            ),
         ]
 
     def test_prev_word_skips_punctuation(self, tokens):
@@ -77,8 +90,12 @@ class TestPrevNextWord:
 class TestMergeAbbreviations:
     def test_merges_adjacent_word_and_period_into_abbreviation(self):
         text = "Dr. Smith"
-        word = tn.Token(text="Dr", start=0, end=2, pattern_name="WORD", candidates=["word"])
-        punct = tn.Token(text=".", start=2, end=3, pattern_name="PUNCT", candidates=["punctuation"])
+        word = tn.Token(
+            text="Dr", start=0, end=2, pattern_name="WORD", candidates=["word"]
+        )
+        punct = tn.Token(
+            text=".", start=2, end=3, pattern_name="PUNCT", candidates=["punctuation"]
+        )
         merged = tn._merge_abbreviations(text, [word, punct])
         assert len(merged) == 1
         assert merged[0].pattern_name == "UNAMBIGUOUS_ABBREVIATION"
@@ -87,15 +104,23 @@ class TestMergeAbbreviations:
 
     def test_does_not_merge_when_word_and_period_are_not_adjacent(self):
         text = "Dr ."
-        word = tn.Token(text="Dr", start=0, end=2, pattern_name="WORD", candidates=["word"])
-        punct = tn.Token(text=".", start=3, end=4, pattern_name="PUNCT", candidates=["punctuation"])
+        word = tn.Token(
+            text="Dr", start=0, end=2, pattern_name="WORD", candidates=["word"]
+        )
+        punct = tn.Token(
+            text=".", start=3, end=4, pattern_name="PUNCT", candidates=["punctuation"]
+        )
         merged = tn._merge_abbreviations(text, [word, punct])
         assert len(merged) == 2
 
     def test_does_not_merge_a_word_outside_the_abbreviation_vocabulary(self):
         text = "cat."
-        word = tn.Token(text="cat", start=0, end=3, pattern_name="WORD", candidates=["word"])
-        punct = tn.Token(text=".", start=3, end=4, pattern_name="PUNCT", candidates=["punctuation"])
+        word = tn.Token(
+            text="cat", start=0, end=3, pattern_name="WORD", candidates=["word"]
+        )
+        punct = tn.Token(
+            text=".", start=3, end=4, pattern_name="PUNCT", candidates=["punctuation"]
+        )
         merged = tn._merge_abbreviations(text, [word, punct])
         assert len(merged) == 2
         assert merged[0].pattern_name == "WORD"
@@ -136,10 +161,18 @@ def test_tokenize_pattern(text, pattern_name):
 @pytest.mark.parametrize(
     "text, pattern_name",
     [
-        pytest.param("3/4/2024", "DATE_SLASH", id="full_date_is_not_split_into_fraction_plus_year"),
-        pytest.param("$5.50", "CURRENCY", id="currency_is_not_split_by_the_decimal_pattern"),
+        pytest.param(
+            "3/4/2024",
+            "DATE_SLASH",
+            id="full_date_is_not_split_into_fraction_plus_year",
+        ),
+        pytest.param(
+            "$5.50", "CURRENCY", id="currency_is_not_split_by_the_decimal_pattern"
+        ),
         pytest.param("50%", "PERCENT", id="percent_is_not_read_as_a_plain_number"),
-        pytest.param("555-1234", "PHONE", id="phone_number_is_not_split_into_separate_numbers"),
+        pytest.param(
+            "555-1234", "PHONE", id="phone_number_is_not_split_into_separate_numbers"
+        ),
         pytest.param("3.14", "DECIMAL", id="decimal_is_not_split_around_the_dot"),
     ],
 )
@@ -167,21 +200,43 @@ class TestTokenizeAbbreviations:
 class TestDisambiguateSlashNumber:
     @pytest.fixture
     def slash(self):
-        return tn.Token(text="3/4", start=0, end=3, pattern_name="SLASH_NUMBER", candidates=["fraction", "ratio"])
+        return tn.Token(
+            text="3/4",
+            start=0,
+            end=3,
+            pattern_name="SLASH_NUMBER",
+            candidates=["fraction", "ratio"],
+        )
 
     def test_fraction_context_word_resolves_to_fraction(self, slash):
-        cup = tn.Token(text="cup", start=4, end=7, pattern_name="WORD", candidates=["word"])
+        cup = tn.Token(
+            text="cup", start=4, end=7, pattern_name="WORD", candidates=["word"]
+        )
         result = tn.disambiguate_slash_number([slash, cup], 0)
         assert result.candidates == ["fraction"]
 
     def test_ratio_context_word_resolves_to_ratio(self):
-        odds = tn.Token(text="odds", start=0, end=4, pattern_name="WORD", candidates=["word"])
-        slash = tn.Token(text="3/4", start=5, end=8, pattern_name="SLASH_NUMBER", candidates=["fraction", "ratio"])
+        odds = tn.Token(
+            text="odds", start=0, end=4, pattern_name="WORD", candidates=["word"]
+        )
+        slash = tn.Token(
+            text="3/4",
+            start=5,
+            end=8,
+            pattern_name="SLASH_NUMBER",
+            candidates=["fraction", "ratio"],
+        )
         result = tn.disambiguate_slash_number([odds, slash], 1)
         assert result.candidates == ["ratio"]
 
     def test_adjacent_numeric_token_resolves_to_ratio(self, slash):
-        number = tn.Token(text="2", start=4, end=5, pattern_name="NUMBER", candidates=["cardinal_number"])
+        number = tn.Token(
+            text="2",
+            start=4,
+            end=5,
+            pattern_name="NUMBER",
+            candidates=["cardinal_number"],
+        )
         result = tn.disambiguate_slash_number([slash, number], 0)
         assert result.candidates == ["ratio"]
 
@@ -190,7 +245,13 @@ class TestDisambiguateSlashNumber:
         assert result.candidates == ["fraction"]
 
     def test_already_resolved_token_is_left_untouched(self):
-        slash = tn.Token(text="3/4", start=0, end=3, pattern_name="SLASH_NUMBER", candidates=["ratio"])
+        slash = tn.Token(
+            text="3/4",
+            start=0,
+            end=3,
+            pattern_name="SLASH_NUMBER",
+            candidates=["ratio"],
+        )
         result = tn.disambiguate_slash_number([slash], 0)
         assert result.candidates == ["ratio"]
 
@@ -199,18 +260,30 @@ class TestDisambiguateAmbiguousAbbreviation:
     @pytest.fixture
     def st(self):
         return tn.Token(
-            text="St.", start=0, end=3, pattern_name="AMBIGUOUS_ABBREVIATION", candidates=["street", "saint"]
+            text="St.",
+            start=0,
+            end=3,
+            pattern_name="AMBIGUOUS_ABBREVIATION",
+            candidates=["street", "saint"],
         )
 
     def test_known_saint_place_name_after_resolves_to_saint(self, st):
-        louis = tn.Token(text="Louis", start=4, end=9, pattern_name="WORD", candidates=["word"])
+        louis = tn.Token(
+            text="Louis", start=4, end=9, pattern_name="WORD", candidates=["word"]
+        )
         result = tn.disambiguate_ambiguous_abbreviation([st, louis], 0)
         assert result.candidates == ["saint"]
 
     def test_street_modifier_before_resolves_to_street(self):
-        main = tn.Token(text="Main", start=0, end=4, pattern_name="WORD", candidates=["word"])
+        main = tn.Token(
+            text="Main", start=0, end=4, pattern_name="WORD", candidates=["word"]
+        )
         st = tn.Token(
-            text="St.", start=5, end=8, pattern_name="AMBIGUOUS_ABBREVIATION", candidates=["street", "saint"]
+            text="St.",
+            start=5,
+            end=8,
+            pattern_name="AMBIGUOUS_ABBREVIATION",
+            candidates=["street", "saint"],
         )
         result = tn.disambiguate_ambiguous_abbreviation([main, st], 1)
         assert result.candidates == ["street"]
@@ -220,19 +293,33 @@ class TestDisambiguateAmbiguousAbbreviation:
         assert result.candidates == ["street"]
 
     def test_no_signal_falls_back_to_street(self, st):
-        stranger = tn.Token(text="Xylophone", start=4, end=13, pattern_name="WORD", candidates=["word"])
+        stranger = tn.Token(
+            text="Xylophone", start=4, end=13, pattern_name="WORD", candidates=["word"]
+        )
         result = tn.disambiguate_ambiguous_abbreviation([st, stranger], 0)
         assert result.candidates == ["street"]
 
 
 class TestDisambiguateCapsWord:
     def test_known_acronym_resolves_to_acronym(self):
-        tok = tn.Token(text="NASA", start=0, end=4, pattern_name="CAPS_WORD", candidates=["acronym", "initialism"])
+        tok = tn.Token(
+            text="NASA",
+            start=0,
+            end=4,
+            pattern_name="CAPS_WORD",
+            candidates=["acronym", "initialism"],
+        )
         result = tn.disambiguate_caps_word([tok], 0)
         assert result.candidates == ["acronym"]
 
     def test_known_initialism_resolves_to_initialism(self):
-        tok = tn.Token(text="FBI", start=0, end=3, pattern_name="CAPS_WORD", candidates=["acronym", "initialism"])
+        tok = tn.Token(
+            text="FBI",
+            start=0,
+            end=3,
+            pattern_name="CAPS_WORD",
+            candidates=["acronym", "initialism"],
+        )
         result = tn.disambiguate_caps_word([tok], 0)
         assert result.candidates == ["initialism"]
 
@@ -240,19 +327,39 @@ class TestDisambiguateCapsWord:
         # "X" is one of VOWEL_SOUND_CONSONANTS (spoken "ex" -- a vowel-sound
         # start), and "XYZ" isn't in either known-word vocabulary, so this
         # exercises the a/an structural-context step rather than step 1.
-        an = tn.Token(text="an", start=0, end=2, pattern_name="WORD", candidates=["word"])
-        tok = tn.Token(text="XYZ", start=3, end=6, pattern_name="CAPS_WORD", candidates=["acronym", "initialism"])
+        an = tn.Token(
+            text="an", start=0, end=2, pattern_name="WORD", candidates=["word"]
+        )
+        tok = tn.Token(
+            text="XYZ",
+            start=3,
+            end=6,
+            pattern_name="CAPS_WORD",
+            candidates=["acronym", "initialism"],
+        )
         result = tn.disambiguate_caps_word([an, tok], 1)
         assert result.candidates == ["initialism"]
 
     def test_a_article_before_vowel_sound_consonant_resolves_to_acronym(self):
         a = tn.Token(text="a", start=0, end=1, pattern_name="WORD", candidates=["word"])
-        tok = tn.Token(text="XYZ", start=2, end=5, pattern_name="CAPS_WORD", candidates=["acronym", "initialism"])
+        tok = tn.Token(
+            text="XYZ",
+            start=2,
+            end=5,
+            pattern_name="CAPS_WORD",
+            candidates=["acronym", "initialism"],
+        )
         result = tn.disambiguate_caps_word([a, tok], 1)
         assert result.candidates == ["acronym"]
 
     def test_no_signal_falls_back_to_initialism(self):
-        tok = tn.Token(text="XYZ", start=0, end=3, pattern_name="CAPS_WORD", candidates=["acronym", "initialism"])
+        tok = tn.Token(
+            text="XYZ",
+            start=0,
+            end=3,
+            pattern_name="CAPS_WORD",
+            candidates=["acronym", "initialism"],
+        )
         result = tn.disambiguate_caps_word([tok], 0)
         assert result.candidates == ["initialism"]
 
@@ -262,12 +369,20 @@ class TestDisambiguate:
     per-category logic each disambiguator implements."""
 
     def test_unambiguous_tokens_are_left_untouched(self):
-        tok = tn.Token(text="cat", start=0, end=3, pattern_name="WORD", candidates=["word"])
+        tok = tn.Token(
+            text="cat", start=0, end=3, pattern_name="WORD", candidates=["word"]
+        )
         result = tn.disambiguate([tok])
         assert result[0].candidates == ["word"]
 
     def test_dispatches_to_the_registered_disambiguator(self):
-        tok = tn.Token(text="3/4", start=0, end=3, pattern_name="SLASH_NUMBER", candidates=["fraction", "ratio"])
+        tok = tn.Token(
+            text="3/4",
+            start=0,
+            end=3,
+            pattern_name="SLASH_NUMBER",
+            candidates=["fraction", "ratio"],
+        )
         result = tn.disambiguate([tok])
         # No context at all -> disambiguate_slash_number's documented fallback.
         assert result[0].candidates == ["fraction"]
@@ -276,7 +391,9 @@ class TestDisambiguate:
         # Defensive case: a hypothetical multi-candidate token whose
         # pattern_name isn't in DISAMBIGUATORS shouldn't raise -- it's just
         # left ambiguous rather than crashing the whole pipeline.
-        tok = tn.Token(text="??", start=0, end=2, pattern_name="MYSTERY", candidates=["a", "b"])
+        tok = tn.Token(
+            text="??", start=0, end=2, pattern_name="MYSTERY", candidates=["a", "b"]
+        )
         result = tn.disambiguate([tok])
         assert result[0].candidates == ["a", "b"]
 
@@ -289,11 +406,11 @@ class TestTokenizeEndToEnd:
         tokens = tn.tokenize("Dr. Smith lives on Main St.")
         assert [t.pattern_name for t in tokens] == [
             "UNAMBIGUOUS_ABBREVIATION",  # Dr.
-            "WORD",                      # Smith
-            "WORD",                      # lives
-            "WORD",                      # on
-            "WORD",                      # Main
-            "AMBIGUOUS_ABBREVIATION",    # St.
+            "WORD",  # Smith
+            "WORD",  # lives
+            "WORD",  # on
+            "WORD",  # Main
+            "AMBIGUOUS_ABBREVIATION",  # St.
         ]
         assert tokens[-1].candidates == ["street"]
 

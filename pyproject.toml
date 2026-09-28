@@ -1,3 +1,11 @@
+[project]
+name = "vocal-synthesis"
+version = "0.1.0"
+dependencies = ["numpy", "nltk"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
 [tool.pytest.ini_options]
 testpaths = ["src/testing"]
 pythonpath = ["src"]

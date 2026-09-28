@@ -32,12 +32,14 @@ class HiddenMarkovModel:
         self.B: ndarray | None = None
 
     # Supervised (maximum likelihood) training: the hidden state of every observation is known, so
-    # pi, A, and B are just normalized counts. 
-    # labeled_sequences is an iterable of sequences, each a sequence of (observation, state) pairs. 
-    # Pairs whose state isn't in self.states are skipped, along with any transition into or out of them. 
+    # pi, A, and B are just normalized counts.
+    # labeled_sequences is an iterable of sequences, each a sequence of (observation, state) pairs.
+    # Pairs whose state isn't in self.states are skipped, along with any transition into or out of them.
     # Every observation must be in self.observations; mapping unseen observations to an unknown token is the caller's job.
     # k: add-k smoothing for B, so unseen state/observation pairs keep a small nonzero probability.
-    def train_supervised(self, labeled_sequences, k: float = 0.1) -> "HiddenMarkovModel":
+    def train_supervised(
+        self, labeled_sequences, k: float = 0.1
+    ) -> "HiddenMarkovModel":
         N, M = len(self.states), len(self.observations)
         pi = zeros((N,))
         A = zeros((N, N))
@@ -77,3 +79,40 @@ class HiddenMarkovModel:
 
         self.pi, self.A, self.B = pi, A, B
         return self
+
+    # Viterbi's algorithm
+    def decode(self, observations) -> tuple[list[int], float]:
+        if len(observations) == 0:
+            raise ValueError
+        # Initialization step
+        T = len(observations)
+        S = len(self.states)
+        viterbi = zeros(
+            (S, T)
+        )  # viterbi[s,t] = compound probability of the most likely path leading to s at t
+        backpointers = zeros(
+            (S, T), dtype=int
+        )  # backpointers[s,t] = prior state in the best path leading to s at t
+        ob_ids = [self.obs_index[o] for o in observations]
+        # No prior state at t = 0
+        backpointers[:, 0] = -1
+
+        for s in range(S):
+            viterbi[s, 0] = self.pi[s] * self.B[s, ob_ids[0]]  # P(s | start) * P(o | s)
+
+        # Recursive step
+        for t in range(1, T):
+            for s in range(S):
+                scores = self.A[:, s] * viterbi[:, t - 1]
+                viterbi[s, t] = scores.max() * self.B[s, ob_ids[t]]
+                backpointers[s, t] = scores.argmax()
+
+        # Termination step
+        best_path_prob = viterbi[:, T - 1].max()
+        state = viterbi[:, T - 1].argmax()
+        best_path = [state]
+        for t in range(T - 1, 0, -1):
+            state = backpointers[state, t]
+            best_path.append(state)
+        best_path.reverse()
+        return [int(s) for s in best_path], float(best_path_prob)

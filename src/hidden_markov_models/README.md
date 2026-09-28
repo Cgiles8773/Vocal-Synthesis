@@ -1,7 +1,6 @@
 # Hidden Markov model
 
 ## About:
-This file summarizes the math behind the hidden Markov model, and provides details about its implementation.
 All code was written by [Collin Giles](https://github.com/Cgiles8773), with some assistance and boilerplate via Claude Code.
 
 ## References:

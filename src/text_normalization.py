@@ -34,7 +34,15 @@ class Token:
 
 # Known abbreviations that always expand the same way regardless of context.
 UNAMBIGUOUS_ABBREVIATIONS = {
-    "Mr.", "Mrs.", "Ms.", "Dr.", "Jr.", "Sr.", "Prof.", "vs.", "etc.",
+    "Mr.",
+    "Mrs.",
+    "Ms.",
+    "Dr.",
+    "Jr.",
+    "Sr.",
+    "Prof.",
+    "vs.",
+    "etc.",
 }
 
 # Abbreviations whose expansion depends on context (handled by the
@@ -51,49 +59,37 @@ TOKEN_SPECS = [
     #     not be chopped into "3/4" + "/2024") ---
     ("DATE_SLASH", r"\b\d{1,2}/\d{1,2}/\d{2,4}\b", ["date"]),
     ("DATE_ISO", r"\b\d{4}-\d{2}-\d{2}\b", ["date"]),
-
     # --- Time ---
     ("TIME", r"\b\d{1,2}:\d{2}(:\d{2})?(?:\s?(AM|PM|am|pm))?\b", ["time"]),
-
     # --- Currency (before plain decimal/number so "$5.50" isn't split) ---
     ("CURRENCY", r"[$€£]\d[\d,]*(\.\d+)?(?:\s?[MBKmbk])?\b", ["currency"]),
-
     # --- Percent (before plain decimal/number) ---
     ("PERCENT", r"\b\d+(\.\d+)?%", ["percent"]),
-
     # --- Phone numbers (before plain number; simple US-style pattern) ---
     ("PHONE", r"\b\d{3}-\d{3}-\d{4}\b|\b\d{3}-\d{4}\b", ["phone_number"]),
-
     # --- Decimal (before plain number, and before fraction so "3.14"
     #     isn't mistaken for anything slash-related) ---
     ("DECIMAL", r"\b\d+\.\d+\b", ["decimal"]),
-
     # --- Slash-number: genuinely ambiguous between fraction / ratio.
     #     (Date-with-year cases are already consumed by DATE_SLASH above,
     #     so anything reaching here is a bare "3/4" style token.) ---
     ("SLASH_NUMBER", r"\b\d+/\d+\b", ["fraction", "ratio"]),
-
     # --- Ordinal ---
     ("ORDINAL", r"\b\d+(st|nd|rd|th)\b", ["ordinal"]),
-
     # --- Roman numerals (simple heuristic: 2+ letters from I V X L C M,
     #     word-bounded, so we don't catch stray single "I" or "V").
     #     NOTE: this will still have false positives (e.g. "MIX", "LIVID"
     #     read as tokens) — worth revisiting once we reach that
     #     disambiguation pass; flagged here, not solved here. ---
     ("ROMAN_NUMERAL", r"\b(?=[IVXLCM]{2,}\b)[IVXLCM]+\b", ["roman_numeral"]),
-
     # --- Plain integer / large number (before plain word) ---
     ("NUMBER", r"\b\d[\d,]*\b", ["cardinal_number"]),
-
     # --- Initialism / acronym candidate: 2-6 consecutive capital letters.
     #     Whether it's read as a word (NASA) or spelled out (FBI) is a
     #     lookup-list decision made in the disambiguation pass, not here. ---
     ("CAPS_WORD", r"\b[A-Z]{2,6}\b", ["acronym", "initialism"]),
-
     # --- Plain word (catch-all, after all numeric/symbolic patterns) ---
     ("WORD", r"\b[A-Za-z]+(?:'[A-Za-z]+)?\b", ["word"]),
-
     # --- Punctuation (kept as its own token so downstream stages can
     #     use it for pause/prosody decisions later) ---
     ("PUNCT", r"[.,!?;:]", ["punctuation"]),
@@ -230,14 +226,42 @@ def _next_word(tokens: list[Token], index: int) -> str | None:
 # next to a bare "3/4"-style token, strongly suggest which reading is
 # meant.
 FRACTION_CONTEXT_WORDS = {
-    "cup", "cups", "teaspoon", "teaspoons", "tsp", "tablespoon",
-    "tablespoons", "tbsp", "pound", "pounds", "lb", "lbs", "ounce",
-    "ounces", "oz", "inch", "inches", "mile", "miles", "gallon",
-    "gallons", "pint", "pints", "quart", "quarts",
+    "cup",
+    "cups",
+    "teaspoon",
+    "teaspoons",
+    "tsp",
+    "tablespoon",
+    "tablespoons",
+    "tbsp",
+    "pound",
+    "pounds",
+    "lb",
+    "lbs",
+    "ounce",
+    "ounces",
+    "oz",
+    "inch",
+    "inches",
+    "mile",
+    "miles",
+    "gallon",
+    "gallons",
+    "pint",
+    "pints",
+    "quart",
+    "quarts",
 }
 RATIO_CONTEXT_WORDS = {
-    "odds", "ratio", "score", "chance", "chances", "vote", "votes",
-    "favor", "against",
+    "odds",
+    "ratio",
+    "score",
+    "chance",
+    "chances",
+    "vote",
+    "votes",
+    "favor",
+    "against",
 }
 
 
@@ -283,14 +307,40 @@ def disambiguate_slash_number(tokens: list[Token], index: int) -> Token:
 # Step 1 keyword lists for the "St." abbreviation.
 # Words after "St." that read as recognizable "Saint <Place>" names.
 KNOWN_SAINT_PLACE_NAMES = {
-    "louis", "paul", "petersburg", "francisco", "francis", "augustine",
-    "helena", "thomas", "john", "george", "james", "andrews", "louise",
+    "louis",
+    "paul",
+    "petersburg",
+    "francisco",
+    "francis",
+    "augustine",
+    "helena",
+    "thomas",
+    "john",
+    "george",
+    "james",
+    "andrews",
+    "louise",
 }
 # Words before "St." that are common street-name modifiers.
 STREET_NAME_PRECEDING_WORDS = {
-    "main", "elm", "oak", "park", "market", "church", "high", "king",
-    "queen", "first", "second", "third", "fourth", "fifth", "north",
-    "south", "east", "west",
+    "main",
+    "elm",
+    "oak",
+    "park",
+    "market",
+    "church",
+    "high",
+    "king",
+    "queen",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "north",
+    "south",
+    "east",
+    "west",
 }
 
 

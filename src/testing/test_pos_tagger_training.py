@@ -14,7 +14,7 @@ covered by test_hidden_markov_model.py.
 import numpy as np
 import pytest
 
-import POS_tagger_training as pt
+import pos_tagger.pos_tagger_training as pt
 
 # A tiny hand-built corpus, shaped exactly like corpus.tagged_sents():
 # a list of sentences, each a list of (word, tag) tuples.
