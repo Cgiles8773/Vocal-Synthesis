@@ -70,3 +70,6 @@ print(type(TAG_TO_INDEX))
 # normalized by how often that tag appears at all
 
 # Any word not seen during training, or any tag-word pair not seen will want a small nonzero probability instead of zero.
+
+
+# TODO: Hook this up!

@@ -1,21 +1,16 @@
 """
 Tests for hidden_markov_models/hidden_markov_model.py.
 
-Run with: python3 -m pytest test_hidden_markov_model.py -v
-(or: python3 test_hidden_markov_model.py, which runs everything via
-unittest's built-in runner without needing pytest installed)
+Run with: python -m pytest src/testing/test_hidden_markov_model.py -v
+(from the project root; pyproject.toml puts src/ on the import path)
 
 These use small, hand-built labeled sequences so failures point at the
 counting/normalization logic itself, independent of any corpus.
 """
 
-import sys
-import unittest
-from pathlib import Path
-
 import numpy as np
+import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from hidden_markov_models.hidden_markov_model import HiddenMarkovModel
 
 STATES = ("DT", "NN", "VBD", "JJ")
@@ -34,33 +29,33 @@ def trained(sequences=TINY_SEQUENCES, k=0.1):
     return HiddenMarkovModel(STATES, OBSERVATIONS).train_supervised(sequences, k=k)
 
 
-class TestConstruction(unittest.TestCase):
+class TestConstruction:
     def test_indices_match_positions(self):
         hmm = HiddenMarkovModel(STATES, OBSERVATIONS)
         for i, state in enumerate(STATES):
-            self.assertEqual(hmm.state_index[state], i)
+            assert hmm.state_index[state] == i
         for i, obs in enumerate(OBSERVATIONS):
-            self.assertEqual(hmm.obs_index[obs], i)
+            assert hmm.obs_index[obs] == i
 
     def test_duplicate_states_raise(self):
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             HiddenMarkovModel(("DT", "NN", "DT"), OBSERVATIONS)
 
     def test_duplicate_observations_raise(self):
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             HiddenMarkovModel(STATES, ("the", "the"))
 
     def test_untrained_model_has_no_parameters(self):
         hmm = HiddenMarkovModel(STATES, OBSERVATIONS)
-        self.assertIsNone(hmm.pi)
-        self.assertIsNone(hmm.A)
-        self.assertIsNone(hmm.B)
+        assert hmm.pi is None
+        assert hmm.A is None
+        assert hmm.B is None
 
 
-class TestTrainSupervised(unittest.TestCase):
+class TestTrainSupervised:
     def test_returns_self(self):
         hmm = HiddenMarkovModel(STATES, OBSERVATIONS)
-        self.assertIs(hmm.train_supervised(TINY_SEQUENCES), hmm)
+        assert hmm.train_supervised(TINY_SEQUENCES) is hmm
 
     def test_accepts_one_shot_generator(self):
         # train_supervised only walks its input once.
@@ -72,82 +67,75 @@ class TestTrainSupervised(unittest.TestCase):
         np.testing.assert_array_equal(trained(TINY_SEQUENCES + [[]]).pi, trained().pi)
 
     def test_unknown_observation_raises(self):
-        with self.assertRaises(KeyError):
+        with pytest.raises(KeyError):
             trained([[("zebra", "NN")]])
 
 
-class TestInitialDistribution(unittest.TestCase):
+class TestInitialDistribution:
     def test_shape_and_sum(self):
         pi = trained().pi
-        self.assertEqual(pi.shape, (len(STATES),))
-        self.assertAlmostEqual(pi.sum(), 1.0, places=10)
+        assert pi.shape == (len(STATES),)
+        assert pi.sum() == pytest.approx(1.0, abs=1e-10)
 
     def test_counts_first_state_only(self):
         # Every sequence starts with DT, so pi puts all its mass there.
         hmm = trained()
-        self.assertAlmostEqual(hmm.pi[hmm.state_index["DT"]], 1.0, places=10)
+        assert hmm.pi[hmm.state_index["DT"]] == pytest.approx(1.0, abs=1e-10)
 
     def test_ignores_sequences_with_unknown_first_state(self):
         hmm = trained([[("dog", "NOT_A_STATE")], [("the", "DT")]])
-        self.assertAlmostEqual(hmm.pi[hmm.state_index["DT"]], 1.0, places=10)
+        assert hmm.pi[hmm.state_index["DT"]] == pytest.approx(1.0, abs=1e-10)
 
 
-class TestTransitionMatrix(unittest.TestCase):
+class TestTransitionMatrix:
     def test_shape(self):
         n = len(STATES)
-        self.assertEqual(trained().A.shape, (n, n))
+        assert trained().A.shape == (n, n)
 
     def test_rows_sum_to_one_or_zero(self):
         # A row sums to 0 only for a state never followed by another state
         # (JJ never appears; VBD only ever ends a sequence).
         for row in trained().A:
             total = row.sum()
-            self.assertTrue(
-                np.isclose(total, 1.0) or np.isclose(total, 0.0),
-                f"row sum was {total}, expected ~0 or ~1",
-            )
+            assert np.isclose(total, 1.0) or np.isclose(total, 0.0), f"row sum was {total}, expected ~0 or ~1"
 
     def test_expected_transitions(self):
         hmm = trained()
         dt, nn, vbd = (hmm.state_index[s] for s in ("DT", "NN", "VBD"))
-        self.assertAlmostEqual(hmm.A[dt, nn], 1.0, places=10)
-        self.assertAlmostEqual(hmm.A[nn, vbd], 1.0, places=10)
+        assert hmm.A[dt, nn] == pytest.approx(1.0, abs=1e-10)
+        assert hmm.A[nn, vbd] == pytest.approx(1.0, abs=1e-10)
 
     def test_skips_transitions_touching_unknown_states(self):
         # DT -> ? and ? -> NN are both dropped, so DT -> NN is NOT counted.
         hmm = trained([[("the", "DT"), ("dog", "NOT_A_STATE"), ("cat", "NN")]])
-        self.assertEqual(hmm.A.sum(), 0.0)
+        assert hmm.A.sum() == 0.0
 
 
-class TestEmissionMatrix(unittest.TestCase):
+class TestEmissionMatrix:
     def test_shape(self):
-        self.assertEqual(trained().B.shape, (len(STATES), len(OBSERVATIONS)))
+        assert trained().B.shape == (len(STATES), len(OBSERVATIONS))
 
     def test_rows_sum_to_one(self):
         # Holds even for JJ, which has no data: smoothing makes its row uniform.
         for row in trained().B:
-            self.assertAlmostEqual(row.sum(), 1.0, places=8)
+            assert row.sum() == pytest.approx(1.0, abs=1e-8)
 
     def test_no_zero_cells_after_smoothing(self):
-        self.assertTrue(np.all(trained().B > 0))
+        assert np.all(trained().B > 0)
 
     def test_add_k_formula(self):
         # NN emits dog 2x, cat 1x: B(NN, dog) = (2 + k) / (3 + k*M)
         k = 0.5
         hmm = trained(k=k)
         expected = (2 + k) / (3 + k * len(OBSERVATIONS))
-        self.assertAlmostEqual(hmm.B[hmm.state_index["NN"], hmm.obs_index["dog"]], expected, places=10)
+        assert hmm.B[hmm.state_index["NN"], hmm.obs_index["dog"]] == pytest.approx(expected, abs=1e-10)
 
     def test_observed_pair_beats_unobserved(self):
         hmm = trained()
         dog = hmm.obs_index["dog"]
-        self.assertGreater(hmm.B[hmm.state_index["NN"], dog], hmm.B[hmm.state_index["VBD"], dog])
+        assert hmm.B[hmm.state_index["NN"], dog] > hmm.B[hmm.state_index["VBD"], dog]
 
     def test_skips_pairs_with_unknown_states(self):
         # Only smoothing mass anywhere: every row is uniform.
         hmm = trained([[("dog", "NOT_A_STATE")]])
         np.testing.assert_allclose(hmm.B, 1 / len(OBSERVATIONS))
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
