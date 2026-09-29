@@ -555,3 +555,71 @@ class TestNormalizePlaintext:
 )
 def test_normalize_abbreviations_and_symbols(text, expected):
     assert tn.normalize(text) == expected
+
+
+class TestNormalizeAsList:
+    def test_splits_multi_word_readings_and_keeps_punctuation(self):
+        assert tn.normalize_as_list("Dr. Smith paid $5.50, e.g. today.") == [
+            "doctor", "smith", "paid", "five", "dollars", "and", "fifty",
+            "cents", ",", "for", "example", "today", ".",
+        ]
+
+    def test_each_punctuation_mark_is_its_own_entry(self):
+        assert tn.normalize_as_list("Hi, Dr. Smith! Wait... why?") == [
+            "hi", ",", "doctor", "smith", "!", "wait", ".", ".", ".", "why", "?",
+        ]
+
+    def test_restores_absorbed_sentence_period(self):
+        assert tn.normalize_as_list("on Main St. Then") == [
+            "on", "main", "street", ".", "then",
+        ]
+
+    def test_abbreviation_period_is_not_a_punctuation_entry(self):
+        assert tn.normalize_as_list("Dr. Smith") == ["doctor", "smith"]
+
+    def test_symbols_are_word_breaks_or_spoken(self):
+        assert tn.normalize_as_list('well-known (a+b) "3D"') == [
+            "well", "known", "a", "plus", "b", "three", "d",
+        ]
+
+    def test_empty_text_gives_no_words(self):
+        assert tn.normalize_as_list("") == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Dr. Smith lives at 12 Elm Dr., e.g. near the U.S. border...",
+            "On 3/4/2024, 12.5% of 1,000 users paid $1.5M at 5:30 PM!",
+            "apples, pears, etc. Then vs. Main St.",
+        ],
+    )
+    def test_matches_normalize(self, text):
+        # Same pipeline: rejoining the list (punctuation attached to the
+        # word before it) gives back exactly the plaintext.
+        out = ""
+        for word in tn.normalize_as_list(text):
+            out += word if word in tn.PUNCTUATION or not out else " " + word
+        assert out == tn.normalize(text)
+
+
+class TestMissingApostrophe:
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            pytest.param("dont", "don't", id="nt"),
+            pytest.param("Theyre", "they're", id="capitalized"),
+            pytest.param("im", "i'm", id="im_despite_dictionary_entry"),
+            pytest.param("youll", "you'll", id="ll"),
+            pytest.param("shouldve", "should've", id="ve"),
+            pytest.param("yall", "y'all", id="yall"),
+        ],
+    )
+    def test_contraction_gets_its_apostrophe_back(self, text, expected):
+        assert tn.normalize_as_list(text) == [expected]
+
+    @pytest.mark.parametrize("word", ["ill", "id", "its", "were", "wont", "cant", "well", "shed", "lets"])
+    def test_real_words_are_left_alone(self, word):
+        assert tn.normalize_as_list(word) == [word]
+
+    def test_contraction_that_already_has_its_apostrophe_is_unchanged(self):
+        assert tn.normalize_as_list("I don’t") == ["i", "don't"]

@@ -11,14 +11,28 @@ def read_input() -> str | None:
         return None
     return text or None
 
+def lookup_pronounciation(word: str) -> str | None:
+    ...
+
+def text_to_speech():
+    ...
 
 def main() -> None:
     while (text := read_input()) is not None:
         # normalize for parsing
+        #plaintext = tn.normalize_as_list(text)
         plaintext = tn.normalize(text)
         print(plaintext)
 
         # TODO: look up words
+        # cmudict.dict(lowercase word) -> list[list[str]]
+        #   for heteronyms:
+        #   cmudict.dict().get("lead") -> [['L', 'EH1', 'D'], ['L', 'IY1', 'D']]
+        #   for missing words:
+        #   no result <class 'NoneType'>
+        #   don't (apostrophe needed)
+
+
         # TODO: when we hit an ambiguous word
         #   try POS tagging
         #   else try constructing pronunciation

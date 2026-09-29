@@ -157,6 +157,32 @@ SYMBOL = "SYMBOL"
 # Same length, so token offsets still line up with the caller's text.
 QUOTE_TRANSLATION = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 
+# Contractions typed without their apostrophe ("dont") -> the spelling
+# the pronouncing dictionary knows ("don't"). Only forms that aren't
+# words in their own right: "ill", "id", "its", "were", "wont", "cant",
+# "well", "wed", "shed", "shell", "hell" and "lets" are real words, so
+# they're left alone rather than guessed at (telling "its" from "it's"
+# needs context -- a job for the POS tagging stage). "im", "arent" and "whats"
+# are listed despite having dictionary entries, since those entries
+# are the wrong pronunciation for the contraction ("im" -> IH1 M).
+MISSING_APOSTROPHE = {
+    contraction.replace("'", ""): contraction
+    for contraction in [
+        "i'm", "i've",
+        "you're", "you've", "you'll", "you'd",
+        "he's", "he'd", "she's", "it'll", "it'd",
+        "we've", "they're", "they've", "they'll", "they'd",
+        "that's", "that'll", "there's", "there'll", "here's",
+        "what's", "what'll", "what're", "where's", "where'd",
+        "who's", "who'd", "who'll", "how's", "how'd", "why'd",
+        "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't",
+        "weren't", "haven't", "hasn't", "hadn't", "couldn't",
+        "shouldn't", "wouldn't", "mustn't", "needn't", "mightn't",
+        "ain't", "y'all",
+        "could've", "should've", "would've", "might've", "must've",
+    ]
+}
+
 
 def _resolve_abbreviation(word: str) -> tuple[str, list[str]] | None:
     """Special-case abbreviations, since they don't fit a clean regex
@@ -1021,7 +1047,8 @@ def _render_accented(token: Token) -> str:
         words = expander(token)
         # Unreadable as its category (e.g. month 13): read the digits.
         return words if words is not None else _digits(token.text)
-    return token.text.lower()
+    word = token.text.lower()
+    return MISSING_APOSTROPHE.get(word, word)
 
 
 def _ends_sentence(tokens: list[Token], index: int, reading: str) -> bool:
@@ -1041,24 +1068,51 @@ def _ends_sentence(tokens: list[Token], index: int, reading: str) -> bool:
     return reading not in NON_FINAL_READINGS and next_tokens[0].text[0].isupper()
 
 
+# Every character the PUNCT spec in TOKEN_SPECS can produce.
+PUNCTUATION = set(".,!?;:")
+
+
+def to_words(tokens: list[Token]) -> list[str]:
+    """One entry per spoken word or punctuation mark, for word-by-word
+    dictionary lookup and POS tagging. Multi-word readings are split
+    ("21" -> "twenty", "one"); symbols (hyphens, quotes, brackets) are
+    dropped, so "well-known" -> "well", "known". Each punctuation mark
+    (see PUNCTUATION) is its own entry, including a sentence-ending
+    period an abbreviation absorbed ("... Main St." -> "street", ".")."""
+    words: list[str] = []
+    for index, token in enumerate(tokens):
+        piece = _render(token)
+        if token.pattern_name == "PUNCT":
+            words.append(piece)
+            continue
+        words.extend(piece.split())
+        if token.pattern_name.endswith("_ABBREVIATION") and _ends_sentence(
+            tokens, index, piece
+        ):
+            words.append(".")
+    return words
+
+
 def to_plaintext(tokens: list[Token]) -> str:
     """Join tokens with single spaces, punctuation attached to the word
     before it. Symbols (hyphens, quotes, brackets) become word breaks,
     so "well-known" -> "well known"."""
     out = ""
-    for index, token in enumerate(tokens):
-        piece = _render(token)
-        if not piece:
-            continue
-        if token.pattern_name == "PUNCT" or not out:
-            out += piece
+    for word in to_words(tokens):
+        if word in PUNCTUATION or not out:
+            out += word
         else:
-            out += " " + piece
-        if token.pattern_name.endswith("_ABBREVIATION") and _ends_sentence(tokens, index, piece):
-            out += "."
+            out += " " + word
     return out
 
 
 def normalize(text: str) -> str:
     """Raw user text -> fully normalized, lowercase plaintext."""
     return to_plaintext(tokenize(text))
+
+
+def normalize_as_list(text: str) -> list[str]:
+    """Raw user text -> normalized lowercase words and punctuation marks,
+    one per entry: "Dr. Smith paid $5." -> ["doctor", "smith", "paid",
+    "five", "dollars", "."]. Entries in PUNCTUATION are the marks."""
+    return to_words(tokenize(text))
