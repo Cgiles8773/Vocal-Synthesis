@@ -1,21 +1,30 @@
 from src import text_normalization as tn
 
-test_sentences = [
-    "Add 3/4 cup of flour.",
-    "The meeting is on 3/4/2024 at 3:00 PM.",
-    "Dr. Smith lives on Main St. near St. Louis.",
-    "The score was 3/4 after the first round.",
-    "NASA and the FBI released a statement.",
-    "That will be $5.50, or about 50% off.",
-    "Henry IV ruled in the 14th century.",
-    "Call me at 555-1234, it's urgent!",
-    "This is a test. No. Yes. Dr. Hello!.",
-]
 
-for sentence in test_sentences:
-    print(f"\n{sentence}")
-    for tok in tn.tokenize(sentence):
-        flag = " <-- AMBIGUOUS" if len(tok.candidates) > 1 else ""
-        print(
-            f"  {tok.pattern_name:12s} {tok.text!r:20s} candidates={tok.candidates}{flag}"
-        )
+def read_input() -> str | None:
+    """Prompt for a line of text. None when the user quits (blank line,
+    Ctrl+D / Ctrl+Z, or Ctrl+C)."""
+    try:
+        text = input("Enter text to synthesize (blank line to quit): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+    return text or None
+
+
+def main() -> None:
+    while (text := read_input()) is not None:
+        # normalize for parsing
+        plaintext = tn.normalize(text)
+        print(plaintext)
+
+        # TODO: look up words
+        # TODO: when we hit an ambiguous word
+        #   try POS tagging
+        #   else try constructing pronunciation
+        # TODO: generate sound
+        # TODO: play
+
+
+if __name__ == "__main__":
+    main()

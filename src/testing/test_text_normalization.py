@@ -424,3 +424,74 @@ class TestTokenizeEndToEnd:
                 f"{tok.pattern_name} token {tok.text!r} was left with "
                 f"{tok.candidates!r} after disambiguation"
             )
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param("0", "zero", id="zero"),
+        pytest.param("21", "twenty one", id="two_digit"),
+        pytest.param("12,345", "twelve thousand three hundred forty five", id="comma_grouped"),
+        pytest.param("1000000", "one million", id="million"),
+        pytest.param("007", "zero zero seven", id="leading_zero_read_as_digits"),
+        pytest.param("1500 people", "one thousand five hundred people", id="four_digits_as_count"),
+        pytest.param("in 1999", "in nineteen ninety nine", id="year_after_in"),
+        pytest.param("May 1905", "may nineteen oh five", id="year_after_month"),
+        pytest.param("by 2005", "by two thousand five", id="year_2000s"),
+        pytest.param("since 1900", "since nineteen hundred", id="year_round_century"),
+        pytest.param("the 1990s", "the nineteen nineties", id="decade"),
+        pytest.param("the 80s", "the eighties", id="short_decade"),
+        pytest.param("3.14", "three point one four", id="decimal"),
+        pytest.param("21st", "twenty first", id="ordinal_irregular"),
+        pytest.param("112th", "one hundred twelfth", id="ordinal_teen"),
+        pytest.param("5/8 cup", "five eighths cup", id="fraction"),
+        pytest.param("1/2", "one half", id="fraction_half"),
+        pytest.param("odds 3/4", "odds three to four", id="ratio"),
+        pytest.param("12.5%", "twelve point five percent", id="percent"),
+        pytest.param("$5.50", "five dollars and fifty cents", id="currency"),
+        pytest.param("$1", "one dollar", id="currency_singular"),
+        pytest.param("$0.99", "ninety nine cents", id="currency_cents_only"),
+        pytest.param("$1.5M", "one point five million dollars", id="currency_magnitude"),
+        pytest.param("5:30 PM", "five thirty p m", id="time_meridiem"),
+        pytest.param("5:00", "five o'clock", id="time_on_the_hour"),
+        pytest.param("9:05", "nine oh five", id="time_single_digit_minute"),
+        pytest.param("14:00", "fourteen hundred", id="time_24_hour"),
+        pytest.param("3/4/2024", "march fourth twenty twenty four", id="date_slash"),
+        pytest.param("25/12/1999", "december twenty fifth nineteen ninety nine", id="date_day_first"),
+        pytest.param("2024-03-04", "march fourth twenty twenty four", id="date_iso"),
+        pytest.param("13/13/2020", "one three one three two zero two zero", id="invalid_date_as_digits"),
+        pytest.param("555-1234", "five five five one two three four", id="phone"),
+        pytest.param("3D", "three d", id="mixed_digit_then_letter"),
+        pytest.param("MP3", "m p three", id="mixed_letters_spelled_out"),
+        pytest.param("iPhone13", "iphone thirteen", id="mixed_pronounceable_letters_kept"),
+        pytest.param("24x7", "twenty four x seven", id="mixed_digits_both_sides"),
+        pytest.param("10am", "ten a m", id="mixed_meridiem"),
+        pytest.param("3.5GHz.", "three point five g h z.", id="mixed_decimal_keeps_sentence_period"),
+        pytest.param("v2.0", "v two point zero", id="mixed_version"),
+        pytest.param("MP3s", "m p threes", id="mixed_plural_number"),
+    ],
+)
+def test_normalize_expands_numbers_times_and_dates(text, expected):
+    assert tn.normalize(text) == expected
+
+
+class TestNormalizePlaintext:
+    def test_lowercases_and_expands_abbreviations(self):
+        assert tn.normalize("Dr. Smith on Main St.") == "dr smith on main street."
+
+    def test_ampersand_becomes_and(self):
+        assert tn.normalize("Smith & Jones") == "smith and jones"
+
+    def test_unmatched_text_is_kept_and_symbols_become_word_breaks(self):
+        assert tn.normalize('The well-known café (in "3D")') == "the well known café in three d"
+
+    def test_no_digits_survive_normalization(self):
+        text = (
+            "In 1999, 3 of 12,345 users paid $5.50 at 5:30 PM on 3/4/2024 "
+            "for 3D MP3s, 21st-century 4K TVs, and 10am 3.5GHz v2.0 chips (x86_64)."
+        )
+        plaintext = tn.normalize(text)
+        assert not any(ch.isdigit() for ch in plaintext), plaintext
+
+    def test_curly_apostrophe_is_treated_like_a_straight_one(self):
+        assert tn.normalize("don’t") == "don't"

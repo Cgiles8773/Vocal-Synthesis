@@ -1,3 +1,6 @@
 __pycache__/
 *.py[cod]
 .venv/
+# WikipediaHomographData cache downloaded by find_h.py
+src/pos_tagger/data/
+*.pyc

@@ -82,6 +82,14 @@ TOKEN_SPECS = [
     #     read as tokens) — worth revisiting once we reach that
     #     disambiguation pass; flagged here, not solved here. ---
     ("ROMAN_NUMERAL", r"\b(?=[IVXLCM]{2,}\b)[IVXLCM]+\b", ["roman_numeral"]),
+    # --- Decade: "1990s", "90s" (before plain number, which can't
+    #     match "1990s" anyway since there's no word boundary before "s") ---
+    ("DECADE", r"\b(?:\d{2})?\d0s\b", ["decade"]),
+    # --- Mixed letter/digit word: "3D", "MP3", "10am", "3.5GHz", "v2.0".
+    #     After ORDINAL/DECADE (which it would otherwise swallow: "21st",
+    #     "1990s"), and before NUMBER so "3.5GHz" isn't cut into "3" +
+    #     "." + "5GHz", with the "." mistaken for a sentence end. ---
+    ("MIXED_WORD", r"\b(?=[\w.]*\d)(?=[\w.]*[^\W\d_])[^\W_]+(?:\.\d+[^\W_]*)*\b", ["word"]),
     # --- Plain integer / large number (before plain word) ---
     ("NUMBER", r"\b\d[\d,]*\b", ["cardinal_number"]),
     # --- Initialism / acronym candidate: 2-6 consecutive capital letters.
@@ -90,10 +98,23 @@ TOKEN_SPECS = [
     ("CAPS_WORD", r"\b[A-Z]{2,6}\b", ["acronym", "initialism"]),
     # --- Plain word (catch-all, after all numeric/symbolic patterns) ---
     ("WORD", r"\b[A-Za-z]+(?:'[A-Za-z]+)?\b", ["word"]),
+    # --- Ampersand (read aloud as "and") ---
+    ("AMPERSAND", r"&", ["and"]),
     # --- Punctuation (kept as its own token so downstream stages can
     #     use it for pause/prosody decisions later) ---
     ("PUNCT", r"[.,!?;:]", ["punctuation"]),
 ]
+
+# Text that no spec above matches isn't dropped: tokenize() fills the
+# gaps with these: each run of letters/digits (e.g. "café", "3D") is
+# kept as a word, and each run of symbols (hyphens, quotes, brackets)
+# is kept as a token but left out of the plaintext by normalize().
+OTHER_WORD = "OTHER_WORD"
+SYMBOL = "SYMBOL"
+
+# Curly quotes -> straight, so "don’t" matches WORD like "don't" does.
+# Same length, so token offsets still line up with the caller's text.
+QUOTE_TRANSLATION = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 
 
 def _resolve_abbreviation(word: str) -> tuple[str, list[str]] | None:
@@ -118,8 +139,12 @@ def tokenize(text: str) -> list[Token]:
     compiled = re.compile(combined_pattern)
     candidates_by_name = {name: candidates for name, _, candidates in TOKEN_SPECS}
 
+    text = text.translate(QUOTE_TRANSLATION)
     tokens: list[Token] = []
+    last_end = 0
     for match in compiled.finditer(text):
+        tokens.extend(_gap_tokens(text, last_end, match.start()))
+        last_end = match.end()
         matched_name = match.lastgroup
         matched_text = match.group()
 
@@ -128,6 +153,10 @@ def tokenize(text: str) -> list[Token]:
         # We special-case this by peeking at WORD tokens immediately
         # followed by a period in the raw text.
         candidates = candidates_by_name[matched_name]
+        # A bare 4-digit number might be a year ("in 1999") -- leave
+        # that for disambiguate_number() to decide from context.
+        if matched_name == "NUMBER" and re.fullmatch(r"\d{4}", matched_text):
+            candidates = ["cardinal_number", "year"]
 
         tokens.append(
             Token(
@@ -138,6 +167,8 @@ def tokenize(text: str) -> list[Token]:
                 candidates=list(candidates),
             )
         )
+
+    tokens.extend(_gap_tokens(text, last_end, len(text)))
 
     # Post-process: merge WORD + "." into abbreviation tokens where
     # applicable. Doing this as a cleanup pass is simpler than trying to
@@ -150,6 +181,24 @@ def tokenize(text: str) -> list[Token]:
     # is fine -- it's only looked up by name once tokenize() is called,
     # by which point the whole module has finished loading.
     tokens = disambiguate(tokens)
+    return tokens
+
+
+def _gap_tokens(text: str, start: int, end: int) -> list[Token]:
+    """Tokens for the unmatched text in text[start:end], so nothing the
+    user typed silently disappears."""
+    tokens = []
+    for run in re.finditer(r"\w+|[^\w\s]+", text[start:end]):
+        is_word = run.group()[0].isalnum() or run.group()[0] == "_"
+        tokens.append(
+            Token(
+                text=run.group(),
+                start=start + run.start(),
+                end=start + run.end(),
+                pattern_name=OTHER_WORD if is_word else SYMBOL,
+                candidates=["word"] if is_word else ["symbol"],
+            )
+        )
     return tokens
 
 
@@ -205,19 +254,19 @@ def _merge_abbreviations(text: str, tokens: list[Token]) -> list[Token]:
 
 
 def _prev_word(tokens: list[Token], index: int) -> str | None:
-    """Text of the nearest token before `index`, skipping punctuation.
-    None if there isn't one (start of sentence)."""
+    """Text of the nearest token before `index`, skipping punctuation
+    and symbols. None if there isn't one (start of sentence)."""
     for i in range(index - 1, -1, -1):
-        if tokens[i].pattern_name != "PUNCT":
+        if tokens[i].pattern_name not in ("PUNCT", SYMBOL):
             return tokens[i].text
     return None
 
 
 def _next_word(tokens: list[Token], index: int) -> str | None:
-    """Text of the nearest token after `index`, skipping punctuation.
-    None if there isn't one (end of sentence)."""
+    """Text of the nearest token after `index`, skipping punctuation
+    and symbols. None if there isn't one (end of sentence)."""
     for i in range(index + 1, len(tokens)):
-        if tokens[i].pattern_name != "PUNCT":
+        if tokens[i].pattern_name not in ("PUNCT", SYMBOL):
             return tokens[i].text
     return None
 
@@ -438,6 +487,54 @@ def disambiguate_caps_word(tokens: list[Token], index: int) -> Token:
     return token
 
 
+MONTHS = [
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+]
+
+# Step 1 keyword lists for a bare 4-digit NUMBER: words next to it that
+# mark it as a year ("in 1999", "May 1999", "1999 AD").
+YEAR_PRECEDING_WORDS = {
+    "in", "since", "by", "from", "until", "till", "through", "during",
+    "circa", "year", "early", "late", "mid", "spring", "summer", "fall",
+    "autumn", "winter", *MONTHS,
+}
+YEAR_FOLLOWING_WORDS = {"ad", "bc", "bce", "ce"}
+
+
+def disambiguate_number(tokens: list[Token], index: int) -> Token:
+    """Resolve a 4-digit NUMBER token to "year" (read "nineteen ninety
+    nine") or "cardinal_number" (read "one thousand nine hundred ...")."""
+    token = tokens[index]
+    if len(token.candidates) <= 1:
+        return token
+
+    prev_word = _prev_word(tokens, index)
+    next_word = _next_word(tokens, index)
+
+    # 1. Neighboring-word lookup.
+    if prev_word and prev_word.lower() in YEAR_PRECEDING_WORDS:
+        token.candidates = ["year"]
+        return token
+    if next_word and next_word.lower().rstrip(".") in YEAR_FOLLOWING_WORDS:
+        token.candidates = ["year"]
+        return token
+
+    # 2. Structural context: only 1000-2099 is plausibly a year in
+    # everyday text; anything else is a plain count.
+    if not 1000 <= int(token.text) <= 2099:
+        token.candidates = ["cardinal_number"]
+        return token
+
+    # 3. POS tag of neighbors -- TODO once the Phase 2 tagger exists.
+    # A following plural noun ("1500 people") points to a count; a
+    # following verb ("1999 was") points to a year.
+
+    # 4. Fallback: without a year cue, read it as a count.
+    token.candidates = ["cardinal_number"]
+    return token
+
+
 # Maps a token's pattern_name to the disambiguator responsible for it.
 # Every category that can come out of tokenize() with more than one
 # candidate needs an entry here; anything else is already unambiguous
@@ -446,6 +543,7 @@ DISAMBIGUATORS = {
     "SLASH_NUMBER": disambiguate_slash_number,
     "AMBIGUOUS_ABBREVIATION": disambiguate_ambiguous_abbreviation,
     "CAPS_WORD": disambiguate_caps_word,
+    "NUMBER": disambiguate_number,
 }
 
 
@@ -460,3 +558,341 @@ def disambiguate(tokens: list[Token]) -> list[Token]:
         if disambiguator is not None:
             disambiguator(tokens, index)
     return tokens
+
+
+# --- Number expansion ---
+#
+# Spell numeric tokens out as words so the lookup stage only ever sees
+# dictionary words. Compound numbers are space-separated ("twenty one",
+# not "twenty-one") so each piece is its own CMUdict lookup. Each
+# expander returns None for input it can't make sense of (e.g. month
+# 13), and the token is then read digit by digit instead.
+
+ONES = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    "sixteen", "seventeen", "eighteen", "nineteen",
+]
+TENS = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+    "eighty", "ninety",
+]
+SCALES = [(10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, "thousand")]
+IRREGULAR_ORDINALS = {
+    "one": "first", "two": "second", "three": "third", "five": "fifth",
+    "eight": "eighth", "nine": "ninth", "twelve": "twelfth",
+}
+MAGNITUDE_SUFFIXES = {"k": "thousand", "m": "million", "b": "billion"}
+# symbol -> (unit, units, subunit, subunits)
+CURRENCIES = {
+    "$": ("dollar", "dollars", "cent", "cents"),
+    "€": ("euro", "euros", "cent", "cents"),
+    "£": ("pound", "pounds", "penny", "pence"),
+}
+
+
+def _digits(text: str) -> str:
+    """Read every digit on its own: "4567" -> "four five six seven"."""
+    return " ".join(ONES[int(ch)] for ch in text if ch.isdigit())
+
+
+def _under_thousand(n: int) -> str:
+    hundreds, rest = divmod(n, 100)
+    parts = [f"{ONES[hundreds]} hundred"] if hundreds else []
+    if rest >= 20:
+        tens, ones = divmod(rest, 10)
+        parts.append(TENS[tens] + (f" {ONES[ones]}" if ones else ""))
+    elif rest:
+        parts.append(ONES[rest])
+    return " ".join(parts)
+
+
+def cardinal_words(n: int) -> str:
+    """12345 -> "twelve thousand three hundred forty five"."""
+    if n == 0:
+        return "zero"
+    if n >= 10**15:
+        return _digits(str(n))
+    parts = []
+    for value, name in SCALES:
+        if n >= value:
+            count, n = divmod(n, value)
+            parts.append(f"{_under_thousand(count)} {name}")
+    if n:
+        parts.append(_under_thousand(n))
+    return " ".join(parts)
+
+
+def ordinal_words(n: int) -> str:
+    """21 -> "twenty first"."""
+    *head, last = cardinal_words(n).split()
+    if last in IRREGULAR_ORDINALS:
+        last = IRREGULAR_ORDINALS[last]
+    elif last.endswith("y"):
+        last = last[:-1] + "ieth"
+    else:
+        last += "th"
+    return " ".join([*head, last])
+
+
+def year_words(n: int) -> str:
+    """1999 -> "nineteen ninety nine", 1905 -> "nineteen oh five",
+    1900 -> "nineteen hundred", 2005 -> "two thousand five"."""
+    if not 1000 <= n <= 9999 or 2000 <= n <= 2009 or n % 1000 == 0:
+        return cardinal_words(n)
+    century, rest = divmod(n, 100)
+    if rest == 0:
+        return f"{cardinal_words(century)} hundred"
+    if rest < 10:
+        return f"{cardinal_words(century)} oh {ONES[rest]}"
+    return f"{cardinal_words(century)} {cardinal_words(rest)}"
+
+
+def decimal_words(text: str) -> str:
+    """"3.14" -> "three point one four"."""
+    whole, _, frac = text.replace(",", "").partition(".")
+    words = cardinal_words(int(whole or "0"))
+    return f"{words} point {_digits(frac)}" if frac else words
+
+
+def fraction_words(numerator: int, denominator: int) -> str:
+    """3/4 -> "three quarters", 1/2 -> "one half", 5/8 -> "five eighths"."""
+    if denominator <= 1:
+        return f"{cardinal_words(numerator)} over {cardinal_words(denominator)}"
+    if denominator == 2:
+        unit = "half" if numerator == 1 else "halves"
+    elif denominator == 4:
+        unit = "quarter" if numerator == 1 else "quarters"
+    else:
+        unit = ordinal_words(denominator) + ("" if numerator == 1 else "s")
+    return f"{cardinal_words(numerator)} {unit}"
+
+
+def _short_year_words(text: str) -> str:
+    """Year as written in a date: "2024" -> "twenty twenty four",
+    "24" -> "twenty four", "05" -> "oh five"."""
+    n = int(text)
+    if len(text) == 2:
+        return f"oh {ONES[n]}" if n < 10 else cardinal_words(n)
+    return year_words(n)
+
+
+def date_words(month: int, day: int, year: str) -> str | None:
+    """(3, 4, "2024") -> "march fourth twenty twenty four"."""
+    if not (1 <= month <= 12 and 1 <= day <= 31):
+        return None
+    return f"{MONTHS[month - 1]} {ordinal_words(day)} {_short_year_words(year)}"
+
+
+def _expand_number(token: Token) -> str | None:
+    text = token.text.replace(",", "")
+    if len(text) > 1 and text.startswith("0"):
+        return _digits(text)  # "007" -> "zero zero seven"
+    if token.candidates == ["year"]:
+        return year_words(int(text))
+    return cardinal_words(int(text))
+
+
+def _expand_decimal(token: Token) -> str | None:
+    return decimal_words(token.text)
+
+
+def _expand_ordinal(token: Token) -> str | None:
+    return ordinal_words(int(token.text[:-2]))
+
+
+def _expand_slash_number(token: Token) -> str | None:
+    numerator, denominator = (int(part) for part in token.text.split("/"))
+    if token.candidates == ["ratio"]:
+        return f"{cardinal_words(numerator)} to {cardinal_words(denominator)}"
+    return fraction_words(numerator, denominator)
+
+
+def _expand_percent(token: Token) -> str | None:
+    return f"{decimal_words(token.text.rstrip('%'))} percent"
+
+
+def _expand_currency(token: Token) -> str | None:
+    match = re.fullmatch(r"(.)([\d,]+)(?:\.(\d+))?\s?([MBKmbk])?", token.text)
+    if match is None:
+        return None
+    symbol, whole, frac, magnitude = match.groups()
+    unit, units, subunit, subunits = CURRENCIES[symbol]
+    whole = int(whole.replace(",", ""))
+
+    # "$1.5M" -> "one point five million dollars"
+    if magnitude:
+        amount = decimal_words(f"{whole}.{frac}" if frac else str(whole))
+        return f"{amount} {MAGNITUDE_SUFFIXES[magnitude.lower()]} {units}"
+
+    # "$5.50" -> "five dollars and fifty cents"
+    cents = int((frac or "0").ljust(2, "0")[:2])
+    parts = []
+    if whole or not cents:
+        parts.append(f"{cardinal_words(whole)} {unit if whole == 1 else units}")
+    if cents:
+        parts.append(f"{cardinal_words(cents)} {subunit if cents == 1 else subunits}")
+    return " and ".join(parts)
+
+
+def _expand_time(token: Token) -> str | None:
+    """"5:30 PM" -> "five thirty p m", "5:00" -> "five o'clock",
+    "14:00" -> "fourteen hundred", "9:05" -> "nine oh five"."""
+    match = re.fullmatch(
+        r"(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s?([AaPp])[Mm])?", token.text
+    )
+    if match is None:
+        return None
+    hour, minute, second, meridiem = match.groups()
+    hour, minute = int(hour), int(minute)
+    if hour > 23 or minute > 59:
+        return None
+
+    parts = [cardinal_words(hour)]
+    if minute == 0:
+        if not meridiem:
+            parts.append("hundred" if hour > 12 or hour == 0 else "o'clock")
+    elif minute < 10:
+        parts.append(f"oh {ONES[minute]}")
+    else:
+        parts.append(cardinal_words(minute))
+    if meridiem:
+        parts.append(f"{meridiem.lower()} m")
+    if second and int(second):
+        parts.append(f"and {cardinal_words(int(second))} seconds")
+    return " ".join(parts)
+
+
+def _expand_date_slash(token: Token) -> str | None:
+    """US order (month/day/year); swapped if the first part can only be
+    a day ("25/12/2024")."""
+    first, second, year = token.text.split("/")
+    month, day = int(first), int(second)
+    if month > 12 and day <= 12:
+        month, day = day, month
+    return date_words(month, day, year)
+
+
+def _expand_date_iso(token: Token) -> str | None:
+    year, month, day = token.text.split("-")
+    return date_words(int(month), int(day), year)
+
+
+def _expand_decade(token: Token) -> str | None:
+    """"1990s" -> "nineteen nineties", "90s" -> "nineties"."""
+    n = int(token.text[:-1])
+    *head, last = (year_words(n) if n >= 1000 else cardinal_words(n)).split()
+    last = last[:-1] + "ies" if last.endswith("y") else last + "s"
+    return " ".join([*head, last])
+
+
+def _letter_run_words(run: str) -> str:
+    """Letters from a mixed letter/digit word: spelled out when they
+    can't be read as a word ("D", "MP", "kg", "GPS"), else kept whole
+    ("iphone", "covid")."""
+    lowered = run.lower()
+    has_vowel = any(ch in "aeiouy" for ch in lowered)
+    if len(run) <= 2 or not has_vowel or (run.isupper() and len(run) <= 3):
+        return " ".join(lowered)
+    return lowered
+
+
+def _expand_other_word(token: Token) -> str | None:
+    """Unmatched words that contain digits get their numbers spelled
+    out, so nothing downstream ever sees a digit: "3D" -> "three d",
+    "MP3" -> "m p three", "24x7" -> "twenty four x seven", "10am" ->
+    "ten a m". Words without digits ("café") pass through lowercased."""
+    if not any(ch.isdigit() for ch in token.text):
+        return token.text.lower()
+    parts = []
+    prev_was_number = False
+    for run in re.findall(r"\d+(?:\.\d+)?|[^\W\d_]+", token.text):
+        if "." in run:
+            parts.append(decimal_words(run))
+            prev_was_number = True
+            continue
+        if run.isdigit():
+            parts.append(_digits(run) if len(run) > 1 and run[0] == "0" else cardinal_words(int(run)))
+            prev_was_number = True
+            continue
+        if prev_was_number and run.lower() in ("am", "pm"):
+            parts.append(f"{run[0].lower()} m")
+        elif prev_was_number and run == "s":
+            # plural of the number itself: "MP3s" -> "m p threes"
+            last = parts[-1]
+            parts[-1] = last[:-1] + "ies" if last.endswith("y") else last + ("es" if last.endswith("x") else "s")
+        else:
+            parts.append(_letter_run_words(run))
+        prev_was_number = False
+    return " ".join(parts)
+
+
+def _expand_phone(token: Token) -> str | None:
+    return _digits(token.text)
+
+
+EXPANDERS = {
+    "NUMBER": _expand_number,
+    "DECIMAL": _expand_decimal,
+    "ORDINAL": _expand_ordinal,
+    "SLASH_NUMBER": _expand_slash_number,
+    "PERCENT": _expand_percent,
+    "CURRENCY": _expand_currency,
+    "TIME": _expand_time,
+    "DATE_SLASH": _expand_date_slash,
+    "DATE_ISO": _expand_date_iso,
+    "PHONE": _expand_phone,
+    "DECADE": _expand_decade,
+    "MIXED_WORD": _expand_other_word,
+    OTHER_WORD: _expand_other_word,
+}
+
+
+# --- Plaintext rendering ---
+#
+# Turns the resolved tokens back into one clean, lowercase string for
+# the word-lookup stage. Tokens keep their original case (the
+# detection patterns above depend on it); lowercasing happens only
+# here, on the way out.
+
+
+def _render(token: Token) -> str:
+    if token.pattern_name == "AMBIGUOUS_ABBREVIATION":
+        return token.candidates[0]  # already resolved: "street" / "saint"
+    if token.pattern_name == "UNAMBIGUOUS_ABBREVIATION":
+        return token.candidates[0].lower()  # "Dr." -> "dr"
+    if token.pattern_name == "AMPERSAND":
+        return "and"
+    if token.pattern_name == SYMBOL:
+        return ""
+    expander = EXPANDERS.get(token.pattern_name)
+    if expander is not None:
+        words = expander(token)
+        # Unreadable as its category (e.g. month 13): read the digits.
+        return words if words is not None else _digits(token.text)
+    return token.text.lower()
+
+
+def to_plaintext(tokens: list[Token]) -> str:
+    """Join tokens with single spaces, punctuation attached to the word
+    before it. Symbols (hyphens, quotes, brackets) become word breaks,
+    so "well-known" -> "well known"."""
+    out = ""
+    for token in tokens:
+        piece = _render(token)
+        if not piece:
+            continue
+        if token.pattern_name == "PUNCT" or not out:
+            out += piece
+        else:
+            out += " " + piece
+    # An abbreviation at the very end ("... Main St.") absorbed the
+    # sentence's final period during merging; put it back.
+    if tokens and tokens[-1].pattern_name.endswith("_ABBREVIATION"):
+        out += "."
+    return out
+
+
+def normalize(text: str) -> str:
+    """Raw user text -> fully normalized, lowercase plaintext."""
+    return to_plaintext(tokenize(text))
