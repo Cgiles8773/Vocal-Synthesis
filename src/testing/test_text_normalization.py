@@ -32,8 +32,18 @@ def test_token_candidates_default_is_independent_per_instance():
 
 
 class TestResolveAbbreviation:
-    def test_unambiguous_abbreviation_strips_period(self):
-        assert tn._resolve_abbreviation("Dr.") == ("UNAMBIGUOUS_ABBREVIATION", ["Dr"])
+    def test_unambiguous_abbreviation_resolves_to_its_spoken_form(self):
+        assert tn._resolve_abbreviation("Mr.") == ("UNAMBIGUOUS_ABBREVIATION", ["mister"])
+
+    def test_lookup_is_case_insensitive(self):
+        assert tn._resolve_abbreviation("mr.") == ("UNAMBIGUOUS_ABBREVIATION", ["mister"])
+        assert tn._resolve_abbreviation("MR.") == ("UNAMBIGUOUS_ABBREVIATION", ["mister"])
+
+    def test_dr_is_ambiguous_between_doctor_and_drive(self):
+        assert tn._resolve_abbreviation("Dr.") == (
+            "AMBIGUOUS_ABBREVIATION",
+            ["doctor", "drive"],
+        )
 
     def test_ambiguous_abbreviation_returns_both_candidates(self):
         assert tn._resolve_abbreviation("St.") == (
@@ -49,7 +59,7 @@ class TestResolveAbbreviation:
         # was narrowed down to.
         _, candidates = tn._resolve_abbreviation("St.")
         candidates.append("mutated")
-        assert tn.AMBIGUOUS_ABBREVIATIONS["St."] == ["street", "saint"]
+        assert tn.AMBIGUOUS_ABBREVIATIONS["st."] == ["street", "saint"]
 
     def test_unknown_word_returns_none(self):
         assert tn._resolve_abbreviation("Xyz.") is None
@@ -89,9 +99,9 @@ class TestPrevNextWord:
 
 class TestMergeAbbreviations:
     def test_merges_adjacent_word_and_period_into_abbreviation(self):
-        text = "Dr. Smith"
+        text = "Mr. Smith"
         word = tn.Token(
-            text="Dr", start=0, end=2, pattern_name="WORD", candidates=["word"]
+            text="Mr", start=0, end=2, pattern_name="WORD", candidates=["word"]
         )
         punct = tn.Token(
             text=".", start=2, end=3, pattern_name="PUNCT", candidates=["punctuation"]
@@ -99,7 +109,7 @@ class TestMergeAbbreviations:
         merged = tn._merge_abbreviations(text, [word, punct])
         assert len(merged) == 1
         assert merged[0].pattern_name == "UNAMBIGUOUS_ABBREVIATION"
-        assert merged[0].text == "Dr."
+        assert merged[0].text == "Mr."
         assert (merged[0].start, merged[0].end) == (0, 3)
 
     def test_does_not_merge_when_word_and_period_are_not_adjacent(self):
@@ -181,10 +191,31 @@ def test_tokenize_ordering_precedence(text, pattern_name):
 
 
 class TestTokenizeAbbreviations:
-    def test_unambiguous_abbreviation_resolves_without_the_period(self):
-        dr_token = tn.tokenize("Dr. Smith")[0]
-        assert dr_token.pattern_name == "UNAMBIGUOUS_ABBREVIATION"
-        assert dr_token.candidates == ["Dr"]
+    def test_unambiguous_abbreviation_resolves_to_its_spoken_form(self):
+        mr_token = tn.tokenize("Mr. Smith")[0]
+        assert mr_token.pattern_name == "UNAMBIGUOUS_ABBREVIATION"
+        assert mr_token.candidates == ["mister"]
+
+    def test_periodless_title_before_a_name_is_merged(self):
+        dr_token = tn.tokenize("Dr Smith")[0]
+        assert dr_token.pattern_name == "AMBIGUOUS_ABBREVIATION"
+        assert dr_token.candidates == ["doctor"]
+
+    def test_periodless_title_without_a_following_name_stays_a_word(self):
+        assert tn.tokenize("ms word")[0].pattern_name == "WORD"
+
+    @pytest.mark.parametrize(
+        "text, index, expected",
+        [
+            pytest.param("Dr. Smith", 0, "doctor", id="before_name"),
+            pytest.param("dr. smith", 0, "doctor", id="lowercase_input"),
+            pytest.param("Elm Dr.", -1, "drive", id="after_street_word"),
+            pytest.param("Maple Dr. is closed", 1, "drive", id="lowercase_word_after"),
+            pytest.param("on Maple Dr.", -1, "drive", id="end_of_text"),
+        ],
+    )
+    def test_dr_resolves_to_doctor_or_drive(self, text, index, expected):
+        assert tn.tokenize(text)[index].candidates == [expected]
 
     def test_st_before_known_saint_place_name_resolves_to_saint(self):
         st_token = tn.tokenize("St. Louis")[0]
@@ -405,7 +436,7 @@ class TestTokenizeEndToEnd:
     def test_realistic_sentence_produces_expected_pattern_sequence(self):
         tokens = tn.tokenize("Dr. Smith lives on Main St.")
         assert [t.pattern_name for t in tokens] == [
-            "UNAMBIGUOUS_ABBREVIATION",  # Dr.
+            "AMBIGUOUS_ABBREVIATION",  # Dr.
             "WORD",  # Smith
             "WORD",  # lives
             "WORD",  # on
@@ -477,13 +508,13 @@ def test_normalize_expands_numbers_times_and_dates(text, expected):
 
 class TestNormalizePlaintext:
     def test_lowercases_and_expands_abbreviations(self):
-        assert tn.normalize("Dr. Smith on Main St.") == "dr smith on main street."
+        assert tn.normalize("Dr. Smith on Main St.") == "doctor smith on main street."
 
     def test_ampersand_becomes_and(self):
         assert tn.normalize("Smith & Jones") == "smith and jones"
 
     def test_unmatched_text_is_kept_and_symbols_become_word_breaks(self):
-        assert tn.normalize('The well-known café (in "3D")') == "the well known café in three d"
+        assert tn.normalize('The well-known café (in "3D")') == "the well known cafe in three d"
 
     def test_no_digits_survive_normalization(self):
         text = (
@@ -495,3 +526,32 @@ class TestNormalizePlaintext:
 
     def test_curly_apostrophe_is_treated_like_a_straight_one(self):
         assert tn.normalize("don’t") == "don't"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param("Mr. and Mrs. Jones", "mister and missus jones", id="titles"),
+        pytest.param("Prof. Lee vs. Dr. Kim", "professor lee versus doctor kim", id="versus_no_false_period"),
+        pytest.param("apples, pears, etc.", "apples, pears, et cetera.", id="etc_keeps_final_period"),
+        pytest.param("Jan. 5", "january five", id="month"),
+        pytest.param("e.g. this", "for example this", id="dotted_known"),
+        pytest.param("the U.S. border", "the u s border", id="dotted_spelled_out"),
+        pytest.param("at 5 p.m. today", "at five p m today", id="dotted_meridiem"),
+        pytest.param("in the U.S.", "in the u s.", id="dotted_keeps_final_period"),
+        pytest.param("on Main St. Then we left", "on main street. then we left", id="restores_sentence_period"),
+        pytest.param("on Elm Dr., then", "on elm drive, then", id="no_double_period_before_comma"),
+        pytest.param("Dr. Smith", "doctor smith", id="no_period_after_title"),
+        pytest.param("naïve café", "naive cafe", id="accents_stripped"),
+        pytest.param("pages 5-10", "pages five to ten", id="numeric_range"),
+        pytest.param("temps of -5", "temps of minus five", id="negative_number"),
+        pytest.param("COVID-19", "covid nineteen", id="hyphen_after_word_is_a_break"),
+        pytest.param("#1 fan", "number one fan", id="number_sign"),
+        pytest.param("3 + 4 = 7", "three plus four equals seven", id="math_symbols"),
+        pytest.param("C++", "c plus plus", id="symbol_run"),
+        pytest.param("me@example.com", "me at example dot com", id="email"),
+        pytest.param("90°", "ninety degrees", id="degrees"),
+    ],
+)
+def test_normalize_abbreviations_and_symbols(text, expected):
+    assert tn.normalize(text) == expected

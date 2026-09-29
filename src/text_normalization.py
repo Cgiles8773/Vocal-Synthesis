@@ -17,6 +17,7 @@ fraction) whenever they could both start matching at the same spot.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 
@@ -32,23 +33,59 @@ class Token:
     candidates: list[str] = field(default_factory=list)
 
 
-# Known abbreviations that always expand the same way regardless of context.
+MONTHS = [
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+]
+
+# Known abbreviations that always expand the same way regardless of
+# context, mapped to how they're read aloud. Keys are lowercase; lookup
+# is case-insensitive so "dr." and "DR." match like "Dr." does.
 UNAMBIGUOUS_ABBREVIATIONS = {
-    "Mr.",
-    "Mrs.",
-    "Ms.",
-    "Dr.",
-    "Jr.",
-    "Sr.",
-    "Prof.",
-    "vs.",
-    "etc.",
+    "mr.": "mister",
+    "mrs.": "missus",
+    "ms.": "miz",
+    "jr.": "junior",
+    "sr.": "senior",
+    "prof.": "professor",
+    "mt.": "mount",
+    "ave.": "avenue",
+    "rd.": "road",
+    "blvd.": "boulevard",
+    "ln.": "lane",
+    "approx.": "approximately",
+    "vs.": "versus",
+    "etc.": "et cetera",
+    "sept.": "september",
+    # "Jan." -> "january", ... ("May" is never abbreviated.)
+    **{month[:3] + ".": month for month in MONTHS if month != "may"},
 }
 
 # Abbreviations whose expansion depends on context (handled by the
 # disambiguation pass later — here we just flag them as ambiguous).
 AMBIGUOUS_ABBREVIATIONS = {
-    "St.": ["street", "saint"],
+    "st.": ["street", "saint"],
+    "dr.": ["doctor", "drive"],
+}
+
+# Titles that are also commonly written without a period ("Dr Smith").
+# Only merged when a capitalized name follows, since e.g. "ms" alone
+# could be anything.
+PERIODLESS_TITLES = {"mr": "Mr.", "mrs": "Mrs.", "ms": "Ms.", "dr": "Dr."}
+
+# Readings that always have more of the sentence after them (titles
+# come before a name, "versus" before its other side), so a period
+# after them is always the abbreviation's own, never a sentence end.
+NON_FINAL_READINGS = {
+    "mister", "missus", "miz", "doctor", "professor", "saint", "mount",
+    "versus", "approximately", "for example", "that is",
+}
+
+# Multi-period abbreviations with a set reading; any other one
+# ("U.S.", "a.m.") is spelled out letter by letter.
+DOTTED_ABBREVIATIONS = {
+    "e.g.": "for example",
+    "i.e.": "that is",
 }
 
 # (pattern_name, regex, candidate_categories)
@@ -76,6 +113,10 @@ TOKEN_SPECS = [
     ("SLASH_NUMBER", r"\b\d+/\d+\b", ["fraction", "ratio"]),
     # --- Ordinal ---
     ("ORDINAL", r"\b\d+(st|nd|rd|th)\b", ["ordinal"]),
+    # --- Dotted abbreviation: "e.g.", "U.S.", "a.m.", "Ph.D." (before
+    #     ROMAN_NUMERAL/CAPS_WORD/WORD, which would take just the first
+    #     letters and leave each "." looking like a sentence end) ---
+    ("DOTTED_ABBREVIATION", r"\b[A-Za-z]{1,2}\.(?:[A-Za-z]\.)+", ["word"]),
     # --- Roman numerals (simple heuristic: 2+ letters from I V X L C M,
     #     word-bounded, so we don't catch stray single "I" or "V").
     #     NOTE: this will still have false positives (e.g. "MIX", "LIVID"
@@ -120,13 +161,14 @@ QUOTE_TRANSLATION = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"
 def _resolve_abbreviation(word: str) -> tuple[str, list[str]] | None:
     """Special-case abbreviations, since they don't fit a clean regex
     class by themselves (they're a closed vocabulary list, not a pattern)."""
-    if word in UNAMBIGUOUS_ABBREVIATIONS:
-        return "UNAMBIGUOUS_ABBREVIATION", [word.rstrip(".")]
-    if word in AMBIGUOUS_ABBREVIATIONS:
+    key = word.lower()
+    if key in UNAMBIGUOUS_ABBREVIATIONS:
+        return "UNAMBIGUOUS_ABBREVIATION", [UNAMBIGUOUS_ABBREVIATIONS[key]]
+    if key in AMBIGUOUS_ABBREVIATIONS:
         # Copy, since callers get their own Token and may mutate
         # candidates during disambiguation; the dict entry must stay
         # untouched for every other occurrence of this abbreviation.
-        return "AMBIGUOUS_ABBREVIATION", list(AMBIGUOUS_ABBREVIATIONS[word])
+        return "AMBIGUOUS_ABBREVIATION", list(AMBIGUOUS_ABBREVIATIONS[key])
     return None
 
 
@@ -181,6 +223,7 @@ def tokenize(text: str) -> list[Token]:
     # is fine -- it's only looked up by name once tokenize() is called,
     # by which point the whole module has finished loading.
     tokens = disambiguate(tokens)
+    tokens = resolve_symbols(tokens)
     return tokens
 
 
@@ -229,6 +272,28 @@ def _merge_abbreviations(text: str, tokens: list[Token]) -> list[Token]:
                 )
                 i += 2
                 continue
+        # Period-less title right before a capitalized name: "Dr Smith".
+        if (
+            tok.pattern_name == "WORD"
+            and tok.text.lower() in PERIODLESS_TITLES
+            and i + 1 < len(tokens)
+            and tokens[i + 1].pattern_name == "WORD"
+            and tokens[i + 1].text[0].isupper()
+        ):
+            pattern_name, candidates = _resolve_abbreviation(
+                PERIODLESS_TITLES[tok.text.lower()]
+            )
+            merged.append(
+                Token(
+                    text=tok.text,
+                    start=tok.start,
+                    end=tok.end,
+                    pattern_name=pattern_name,
+                    candidates=candidates,
+                )
+            )
+            i += 1
+            continue
         merged.append(tok)
         i += 1
     return merged
@@ -393,38 +458,52 @@ STREET_NAME_PRECEDING_WORDS = {
 }
 
 
+# Every ambiguous abbreviation is a title (read before a name) vs. a
+# street type (read after one):
+# abbreviation -> (title reading, street reading, fallback reading).
+# Fallbacks are whichever reading is more common in general text.
+AMBIGUOUS_ABBREVIATION_READINGS = {
+    "st.": ("saint", "street", "street"),
+    "dr.": ("doctor", "drive", "doctor"),
+}
+
+
 def disambiguate_ambiguous_abbreviation(tokens: list[Token], index: int) -> Token:
     """Resolve an ambiguous abbreviation token, e.g. "St." -> "street"
-    or "saint"."""
+    or "saint", "Dr." -> "drive" or "doctor"."""
     token = tokens[index]
     if len(token.candidates) <= 1:
         return token
 
+    # "Dr" (period-less, merged by _merge_abbreviations) shares "Dr."'s entry.
+    key = token.text.lower().rstrip(".") + "."
+    title, street, fallback = AMBIGUOUS_ABBREVIATION_READINGS[key]
     prev_word = _prev_word(tokens, index)
     next_word = _next_word(tokens, index)
 
     # 1. Neighboring-word lookup.
-    if next_word and next_word.lower() in KNOWN_SAINT_PLACE_NAMES:
-        token.candidates = ["saint"]
+    if key == "st." and next_word and next_word.lower() in KNOWN_SAINT_PLACE_NAMES:
+        token.candidates = [title]
         return token
     if prev_word and prev_word.lower() in STREET_NAME_PRECEDING_WORDS:
-        token.candidates = ["street"]
+        token.candidates = [street]
         return token
 
-    # 2. Structural context: "Saint" needs a following name, so "St."
-    # with nothing (or only punctuation) after it is almost always the
-    # "street" reading.
-    if next_word is None:
-        token.candidates = ["street"]
+    # 2. Structural context: a title needs a following (capitalized)
+    # name, so with nothing after it, or a lowercase word ("Maple Dr.
+    # is closed"), it's almost always the street reading. Case is only
+    # evidence if the writer is using it at all ("dr. smith" isn't).
+    uses_case = token.text[0].isupper()
+    if next_word is None or (uses_case and next_word[0].islower()):
+        token.candidates = [street]
         return token
 
     # 3. POS tag of neighbors -- TODO once the Phase 2 tagger exists.
     # A following proper noun vs. common noun would help confirm
     # "Saint <Name>" vs. "<Name> Street" beyond the fixed word lists.
 
-    # 4. Fallback: "street" is the far more common expansion of "St."
-    # in general text.
-    token.candidates = ["street"]
+    # 4. Fallback: the more common reading in general text.
+    token.candidates = [fallback]
     return token
 
 
@@ -486,11 +565,6 @@ def disambiguate_caps_word(tokens: list[Token], index: int) -> Token:
     token.candidates = ["initialism"]
     return token
 
-
-MONTHS = [
-    "january", "february", "march", "april", "may", "june",
-    "july", "august", "september", "october", "november", "december",
-]
 
 # Step 1 keyword lists for a bare 4-digit NUMBER: words next to it that
 # mark it as a year ("in 1999", "May 1999", "1999 AD").
@@ -831,6 +905,80 @@ def _expand_phone(token: Token) -> str | None:
     return _digits(token.text)
 
 
+def _expand_dotted_abbreviation(token: Token) -> str | None:
+    """"e.g." -> "for example", "U.S." -> "u s", "p.m." -> "p m"."""
+    key = token.text.lower()
+    if key in DOTTED_ABBREVIATIONS:
+        return DOTTED_ABBREVIATIONS[key]
+    return " ".join(ch for ch in key if ch.isalpha())
+
+
+# --- Symbols ---
+#
+# Symbols read aloud the same way wherever they appear. Anything not
+# listed here (hyphens, quotes, brackets) is just a word break.
+SYMBOL_WORDS = {
+    "@": "at",
+    "+": "plus",
+    "=": "equals",
+    "%": "percent",
+    "°": "degrees",
+}
+NUMERIC_PATTERNS = {"NUMBER", "DECIMAL", "CURRENCY", "PERCENT", "ORDINAL"}
+
+
+def resolve_symbols(tokens: list[Token]) -> list[Token]:
+    """Give "-", "#" and "." a spoken reading where their neighbors call
+    for one: "5-10" -> "to", "-5" -> "minus", "#1" -> "number",
+    "example.com" -> "dot". Only an immediately adjacent number counts
+    ("5 - 3" and "COVID-19" are left alone)."""
+    for index, token in enumerate(tokens):
+        prev = tokens[index - 1] if index > 0 else None
+        nxt = tokens[index + 1] if index + 1 < len(tokens) else None
+        # A "." wedged between two words with no spaces ("example.com")
+        # is a spoken "dot", not a sentence end.
+        if (
+            token.pattern_name == "PUNCT"
+            and token.text == "."
+            and prev is not None
+            and nxt is not None
+            and prev.end == token.start
+            and nxt.start == token.end
+            and prev.pattern_name in ("WORD", OTHER_WORD)
+            and nxt.pattern_name in ("WORD", OTHER_WORD)
+            and nxt.text[0].islower()
+        ):
+            token.pattern_name = SYMBOL
+            token.candidates = ["dot"]
+            continue
+        if token.pattern_name != SYMBOL or token.text not in ("-", "#"):
+            continue
+        if nxt is None or nxt.start != token.end or nxt.pattern_name not in NUMERIC_PATTERNS:
+            continue
+        prev_attached = prev is not None and prev.end == token.start
+        if token.text == "#":
+            token.candidates = ["number"]
+        elif prev_attached and prev.pattern_name in NUMERIC_PATTERNS:
+            token.candidates = ["to"]
+        elif not prev_attached:
+            token.candidates = ["minus"]
+    return tokens
+
+
+def _render_symbol(token: Token) -> str:
+    if token.candidates != ["symbol"]:
+        return token.candidates[0]  # resolved by resolve_symbols()
+    # A run like "++" or "(@" keeps whatever characters have a reading.
+    return " ".join(SYMBOL_WORDS[ch] for ch in token.text if ch in SYMBOL_WORDS)
+
+
+def _strip_accents(text: str) -> str:
+    """"café" -> "cafe", so words match the (ASCII) pronouncing
+    dictionary."""
+    decomposed = unicodedata.normalize("NFD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 EXPANDERS = {
     "NUMBER": _expand_number,
     "DECIMAL": _expand_decimal,
@@ -843,6 +991,7 @@ EXPANDERS = {
     "DATE_ISO": _expand_date_iso,
     "PHONE": _expand_phone,
     "DECADE": _expand_decade,
+    "DOTTED_ABBREVIATION": _expand_dotted_abbreviation,
     "MIXED_WORD": _expand_other_word,
     OTHER_WORD: _expand_other_word,
 }
@@ -857,14 +1006,16 @@ EXPANDERS = {
 
 
 def _render(token: Token) -> str:
-    if token.pattern_name == "AMBIGUOUS_ABBREVIATION":
-        return token.candidates[0]  # already resolved: "street" / "saint"
-    if token.pattern_name == "UNAMBIGUOUS_ABBREVIATION":
-        return token.candidates[0].lower()  # "Dr." -> "dr"
+    return _strip_accents(_render_accented(token))
+
+
+def _render_accented(token: Token) -> str:
+    if token.pattern_name in ("AMBIGUOUS_ABBREVIATION", "UNAMBIGUOUS_ABBREVIATION"):
+        return token.candidates[0]  # already resolved: "doctor", "street"
     if token.pattern_name == "AMPERSAND":
         return "and"
     if token.pattern_name == SYMBOL:
-        return ""
+        return _render_symbol(token)
     expander = EXPANDERS.get(token.pattern_name)
     if expander is not None:
         words = expander(token)
@@ -873,12 +1024,29 @@ def _render(token: Token) -> str:
     return token.text.lower()
 
 
+def _ends_sentence(tokens: list[Token], index: int, reading: str) -> bool:
+    """Whether the abbreviation at `index` (read aloud as `reading`)
+    also absorbed a sentence's final period during merging ("... on
+    Main St. Then we left")."""
+    token = tokens[index]
+    if not token.text.endswith("."):
+        return False
+    next_tokens = [t for t in tokens[index + 1 :] if t.pattern_name != SYMBOL]
+    if not next_tokens:
+        return True  # "... Main St." at the very end
+    if next_tokens[0].pattern_name == "PUNCT":
+        return False  # "Elm Dr., then" -- the text supplies its own
+    # A title never ends a sentence; anything else does if a capitalized
+    # word follows.
+    return reading not in NON_FINAL_READINGS and next_tokens[0].text[0].isupper()
+
+
 def to_plaintext(tokens: list[Token]) -> str:
     """Join tokens with single spaces, punctuation attached to the word
     before it. Symbols (hyphens, quotes, brackets) become word breaks,
     so "well-known" -> "well known"."""
     out = ""
-    for token in tokens:
+    for index, token in enumerate(tokens):
         piece = _render(token)
         if not piece:
             continue
@@ -886,10 +1054,8 @@ def to_plaintext(tokens: list[Token]) -> str:
             out += piece
         else:
             out += " " + piece
-    # An abbreviation at the very end ("... Main St.") absorbed the
-    # sentence's final period during merging; put it back.
-    if tokens and tokens[-1].pattern_name.endswith("_ABBREVIATION"):
-        out += "."
+        if token.pattern_name.endswith("_ABBREVIATION") and _ends_sentence(tokens, index, piece):
+            out += "."
     return out
 
 
