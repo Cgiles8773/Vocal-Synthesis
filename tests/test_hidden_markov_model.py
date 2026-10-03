@@ -13,7 +13,7 @@ from itertools import product
 import numpy as np
 import pytest
 
-from hidden_markov_models.hidden_markov_model import HiddenMarkovModel
+from vocal_synthesis.hidden_markov_models.hidden_markov_model import HiddenMarkovModel
 
 STATES = ("DT", "NN", "VBD", "JJ")
 OBSERVATIONS = ("the", "dog", "cat", "ran", "sat")

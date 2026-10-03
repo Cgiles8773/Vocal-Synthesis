@@ -1,6 +1,6 @@
 from nltk.corpus import treebank
 
-from pos_tagger.pos_tagger_training import train_pos_tagger
+from .pos_tagger_training import train_pos_tagger
 
 
 class PosTagger:

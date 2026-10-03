@@ -1,6 +1,6 @@
 from collections import Counter
 
-from hidden_markov_models.hidden_markov_model import HiddenMarkovModel
+from ..hidden_markov_models.hidden_markov_model import HiddenMarkovModel
 
 POS_TAGS = (
     "CC",

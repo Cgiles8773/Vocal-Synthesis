@@ -8,7 +8,7 @@ Run with: python -m pytest src/testing/test_cmudict_lookup.py -v
 import pytest
 from nltk.corpus import cmudict
 
-import cmudict_lookup as cl
+from vocal_synthesis import cmudict_lookup as cl
 
 DICTIONARY = cmudict.dict()
 

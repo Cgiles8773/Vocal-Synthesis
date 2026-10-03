@@ -16,7 +16,7 @@ you to first rule out a regex problem.
 
 import pytest
 
-import text_normalization as tn
+from vocal_synthesis import text_normalization as tn
 
 
 def test_token_candidates_default_is_independent_per_instance():

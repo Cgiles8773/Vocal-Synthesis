@@ -1,8 +1,8 @@
 from nltk.corpus import cmudict
 
-from src import cmudict_lookup as cl
-from src import text_normalization as tn
-from src import pos_tagger
+from . import cmudict_lookup as cl
+from . import text_normalization as tn
+from .pos_tagger import PosTagger
 
 HETERONYM = cl.HETERONYM
 dictionary = cmudict.dict()
@@ -21,11 +21,12 @@ def is_heteronym(word: str) -> bool:
     return word in HETERONYM
 
 # What will this return, a sound? Phenomes? Arpabet?
+# TODO: Look into shape of data
 def lookup_pronounciation(words: list[str]) -> list[None]:
     ...
 
 def pos_tag(sentence: list[str]) -> list[str]:
-    pt = pos_tagger()
+    pt = PosTagger()
     pt.get_tags(sentence)
 
 def lookup_heteronym_with_pos(word: str, tag: str | None) -> list[str] | None:

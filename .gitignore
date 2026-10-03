@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 .venv/
 # WikipediaHomographData cache downloaded by find_h.py
-src/pos_tagger/data/
+src/vocal_synthesis/pos_tagger/data/
 *.pyc
 src/__pycache__/*
+*.egg-info/
