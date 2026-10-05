@@ -77,6 +77,7 @@ def lookup_cmudict(word: str, tag: str | None = None) -> list[str] | None:
     #   don't (apostrophe needed)
 
 def generate_pronounciation(word: str) -> list[None]:
+    # Generate pronounciation via text_to_arpabet HMM
     ...
 
 def text_to_speech():

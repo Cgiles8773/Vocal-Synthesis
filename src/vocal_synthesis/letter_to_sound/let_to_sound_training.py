@@ -14,6 +14,8 @@
 # pi = starting probabilities
 import numpy as np
 
+from ..hidden_markov_models.hidden_markov_model import HiddenMarkovModel
+
 
 ARPABET = (
     "AA", "AE", "AH", "AO", "AW", "AY", "B", "CH", "D", "DH",
@@ -36,31 +38,31 @@ EPSILON = "_"
 ALLOWED_MAPPINGS = {
     "a": ("AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "UW", EPSILON),
     "b": ("B", EPSILON),
-    "c": ("K", "S", "CH", "SH", "K_S", EPSILON),
+    "c": ("K", "S", "CH", "SH", "K_S", "T_S", "AH", "AH_K", "AE_K", EPSILON),
     "d": ("D", "T", "JH", EPSILON),
-    "e": ("AA", "AE", "AH", "EH", "ER", "EY", "IH", "IY", "OW", "UW", "Y", "Y_UW", EPSILON),
+    "e": ("AA", "AE", "AH", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UW", "Y", "Y_UW", EPSILON),
     "f": ("F", "V", EPSILON),
-    "g": ("G", "JH", "ZH", "F", EPSILON),
+    "g": ("G", "K", "JH", "ZH", "F", EPSILON),
     "h": ("HH", EPSILON),
-    "i": ("AH", "AY", "ER", "IH", "IY", "Y", EPSILON),
+    "i": ("AA", "AH", "AY", "ER", "IH", "IY", "Y", EPSILON),
     "j": ("JH", "Y", "HH", "ZH", EPSILON),
     "k": ("K", EPSILON),
     "l": ("L", "AH_L", EPSILON),
     "m": ("M", "AH_M", EPSILON),
-    "n": ("N", "NG", EPSILON),
+    "n": ("N", "NG", "AH_N", "N_Y", EPSILON),
     "o": ("AA", "AH", "AO", "AW", "ER", "IH", "OW", "OY", "UH", "UW", "W", "W_AH", EPSILON),
     "p": ("P", "F", EPSILON),
     "q": ("K", "K_W"),
     "r": ("R", "ER", EPSILON),
     "s": ("S", "Z", "SH", "ZH", EPSILON),
     "t": ("T", "TH", "DH", "CH", "SH", "ZH", EPSILON),
-    "u": ("AH", "EH", "ER", "IH", "UH", "UW", "W", "Y_AH", "Y_UH", "Y_UW", EPSILON),
+    "u": ("AH", "AO", "EH", "ER", "IH", "UH", "UW", "W", "AH_W", "UW_W", "Y_AH", "Y_ER", "Y_UH", "Y_UW", EPSILON),
     "v": ("V", "F", EPSILON),
-    "w": ("W", "V", EPSILON),
+    "w": ("W", "V", "F", EPSILON),
     "x": ("K_S", "G_Z", "K_SH", "G_ZH", "Z", "HH", EPSILON),
     "y": ("Y", "AH", "AY", "IH", "IY", EPSILON),
     "z": ("Z", "S", "T", "ZH", "T_S", EPSILON),
-    "'": (EPSILON,),
+    "'": ("AH", "IH", EPSILON),
 }
 
 # Every multi-phoneme state used in ALLOWED_MAPPINGS. These, plus ARPABET and EPSILON, make up Q.
@@ -128,13 +130,12 @@ def load_entries(cmu: dict) -> list:
         pronunciation = [remove_digits(p) for p in prons[0]]
         entries.append((word, pronunciation))
     return entries
-            
+
 # 2. Starting point
 def uniform_probs() -> dict:
     probs = { letter: {state: 1 / len(states) for state in states} 
              for letter, states in ALLOWED_MAPPINGS.items()}
     return probs
-    # -> {letter: {state: 1 / len(allowed)}} for every letter in ALLOWED_MAPPINGS
 
 # 3. E-step: align everything with the current probs
 def align_all(entries, probs) -> tuple[list, list]:
@@ -148,16 +149,19 @@ def align_all(entries, probs) -> tuple[list, list]:
         else:
             failures.append((word, phonemes))
     return (alignments, failures)
-    # -> (alignments, failures)
-    # alignments: [(word, states), ...] for words where align_word succeeded
-    # failures:   [(word, phonemes), ...] where it returned None
 
 # 4. M-step: count and renormalize
 def estimate_probs(alignments, floor: float) -> dict:
-    ...
-    # counts[letter][state] = floor for every allowed pair   <-
-    # for each (word, states): counts[letter][state] += 1
-    # divide each letter's counts by that letter's total
+    counts = { letter: {state: floor for state in states}
+                 for letter, states in ALLOWED_MAPPINGS.items()}
+    for word, states in alignments:
+        for letter, state in zip(word, states):
+            counts[letter][state] += 1
+    probs = {}
+    for letter, state_counts in counts.items():
+        total = sum(state_counts.values())
+        probs[letter] = {state: c / total for state, c in state_counts.items()}
+    return probs
 
 # Driver
 def train_alignments(entries, max_iters=10, floor=0.01) -> tuple[list, list]:
@@ -166,18 +170,101 @@ def train_alignments(entries, max_iters=10, floor=0.01) -> tuple[list, list]:
     for iteration in range(max_iters):
         alignments, failures = align_all(entries, probs)
         # print iteration, len(alignments), len(failures), how many alignments changed
+        # ---------------------- #
+        changed = len(alignments) if previous is None else sum(a != b for a, b in zip(alignments, previous))
+        print(iteration, len(alignments), len(failures), changed)
+        # ---------------------- #
         if alignments == previous:
             break
         probs = estimate_probs(alignments, floor)
         previous = alignments
     return alignments, failures
 
-def build_vocabulary(tagged_sents, min_word_freq: int = MIN_WORD_FREQ) -> list:
-    word_counts = Counter(
-        word.lower() for sentence in tagged_sents for word, _ in sentence
-    )
-    vocabulary = sorted(
-        word for word, count in word_counts.items() if count >= min_word_freq
-    )
-    vocabulary.append(UNKNOWN_WORD)
-    return vocabulary
+
+# 5. HMM vocabularies (the POS tagger's equivalents are POS_TAGS and build_vocabulary)
+# Q: every state align_word can produce. The order must be fixed, because it becomes the row index of A and B.
+def build_states() -> list:
+    ...
+    # ARPABET + COMPOUND_PHONEMES + (EPSILON,)
+    # No <UNK> state: every alignment only uses states from ALLOWED_MAPPINGS
+
+
+# O: every letter the HMM can observe. Unlike the POS vocabulary, this is fixed, so no frequency cutoff is needed.
+def build_observations() -> list:
+    ...
+    # sorted(ALLOWED_MAPPINGS) + [UNKNOWN_CHAR]
+    # <UNK> never appears in training (load_entries drops those words), but add-k smoothing
+    # still gives it a small B probability, so decode won't crash on a digit or hyphen at runtime
+
+
+# Maps a raw character to the token the HMM observes (the POS tagger's equivalent is word_to_token).
+# known_chars should be a set, e.g. set(hmm.observations).
+def char_to_token(char: str, known_chars: set) -> str:
+    ...
+    # lowercase it; return it if it's in known_chars, otherwise UNKNOWN_CHAR
+
+
+# 6. Train/test split (the POS tagger doesn't have one yet)
+# Hold out part of the entries so accuracy is measured on words the model never saw.
+def split_entries(entries, test_fraction: float = 0.1, seed: int = 0) -> tuple[list, list]:
+    ...
+    # copy entries, shuffle it with random.Random(seed) so the split is reproducible
+    # (needs `import random` at the top)
+    # cut at int(len(entries) * (1 - test_fraction)) -> (train_entries, test_entries)
+    # Split before train_alignments, so the test words don't affect the alignment probabilities either
+
+
+# 7. Alignments -> HiddenMarkovModel.train_supervised input
+def to_labeled_sequences(alignments):
+    ...
+    # alignments: [("box", ["B", "AA", "K_S"]), ...]
+    # -> one sequence per word: [("b", "B"), ("o", "AA"), ("x", "K_S")]
+    # train_supervised expects (observation, state) pairs: letter first, then state
+
+
+# 8. Full training pipeline (the POS tagger's equivalent is train_pos_tagger)
+def train_letter_to_sound(entries, k: float = K, max_iters: int = 10, floor: float = 0.01) -> HiddenMarkovModel:
+    ...
+    # alignments, failures = train_alignments(entries, max_iters, floor)
+    # labeled_sequences = to_labeled_sequences(alignments)
+    # return HiddenMarkovModel(build_states(), build_observations()).train_supervised(labeled_sequences, k=k)
+    # Words in `failures` are simply left out of training
+
+
+# 9. Decoded states -> phonemes
+# Reverses the conventions in ALLOWED_MAPPINGS: ["B", "AA", "K_S", "_"] -> ["B", "AA", "K", "S"]
+def states_to_phonemes(states: list) -> list:
+    ...
+    # skip EPSILON
+    # split compound states on "_" ("K_S" -> "K", "S"); a single phoneme just splits into itself
+    # Note: EPSILON is also "_", so check for it before splitting
+
+
+# Pronounces one word with a trained model. This is what letter_to_sound.py will call at runtime,
+# like PosTagger.get_tags calls hmm.decode.
+def predict_phonemes(hmm: HiddenMarkovModel, word: str, known_chars: set) -> list:
+    ...
+    # tokens = [char_to_token(c, known_chars) for c in word]
+    # state_ids, _ = hmm.decode(tokens)
+    # return states_to_phonemes([hmm.states[i] for i in state_ids])
+
+
+# 10. Evaluation
+# Scored against cmu, not test_entries, so a word counts as correct if it matches ANY of its pronunciations.
+def evaluate(hmm: HiddenMarkovModel, test_entries, cmu: dict) -> float:
+    ...
+    # known_chars = set(hmm.observations)
+    # for each (word, _) in test_entries:
+    #     predicted = predict_phonemes(hmm, word, known_chars)
+    #     correct if predicted equals [remove_digits(p) for p in pron] for any pron in cmu[word]
+    # return word accuracy = correct / len(test_entries)
+    # Optional extra metric: phoneme error rate (edit distance / reference length), which gives
+    # partial credit when one sound is wrong. Word accuracy alone will look low for an HMM like this.
+
+
+# if __name__ == "__main__":  (the POS tagger has the same block)
+#     from nltk.corpus import cmudict
+#     cmu = cmudict.dict()
+#     train_entries, test_entries = split_entries(load_entries(cmu))
+#     hmm = train_letter_to_sound(train_entries)
+#     print shapes of hmm.pi, hmm.A, hmm.B, then evaluate(hmm, test_entries, cmu)
