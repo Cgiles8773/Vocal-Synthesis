@@ -48,6 +48,16 @@ def test_all_pos_tags_are_unique():
     assert len(pt.POS_TAGS) == len(set(pt.POS_TAGS))
 
 
+def test_unk_is_not_a_state():
+    # <UNK> is a vocabulary token, not a tag; no training word is ever labeled with it.
+    assert pt.UNKNOWN_WORD not in pt.POS_TAGS
+
+
+@pytest.mark.parametrize("tag", [".", ",", ":", "``", "''", "-LRB-", "-RRB-", "#", "$"])
+def test_punctuation_tags_are_states(tag):
+    assert tag in pt.POS_TAGS
+
+
 class TestBuildVocabulary:
     def test_frequent_words_are_included(self, vocabulary):
         # "the" (3x) and "dog" (2x) meet the threshold.
@@ -114,8 +124,16 @@ class TestTrainPosTagger:
         assert int(np.argmax(hmm.B[dt])) == hmm.obs_index["the"]
 
     def test_ignores_non_treebank_tags_without_crashing(self):
-        corpus = [[("a", "DT"), (",", ","), ("b", "NN")], [("a", "DT"), ("b", "NN")]]
+        corpus = [[("a", "DT"), ("x", "XX"), ("b", "NN")], [("a", "DT"), ("b", "NN")]]
         hmm = pt.train_pos_tagger(corpus, min_word_freq=1)
         dt, nn = hmm.state_index["DT"], hmm.state_index["NN"]
         # Only the second sentence contributes a DT -> NN transition.
+        assert hmm.A[dt, nn] == pytest.approx(1.0, abs=1e-10)
+
+    def test_empty_elements_are_stripped(self):
+        corpus = [[("a", "DT"), ("*-1", "-NONE-"), ("b", "NN")]] * 2
+        hmm = pt.train_pos_tagger(corpus, min_word_freq=1)
+        dt, nn = hmm.state_index["DT"], hmm.state_index["NN"]
+        # The trace takes no vocabulary slot, and DT -> NN is counted across it.
+        assert "*-1" not in hmm.obs_index
         assert hmm.A[dt, nn] == pytest.approx(1.0, abs=1e-10)

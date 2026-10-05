@@ -39,6 +39,16 @@ POS_TAGS = (
     "WP",
     "WP$",
     "WRB",
+    # Punctuation and symbol tags, so the model learns e.g. that "." ends a sentence
+    "#",
+    "$",
+    ",",
+    ".",
+    ":",
+    "``",
+    "''",
+    "-LRB-",
+    "-RRB-",
 )
 
 UNKNOWN_WORD = "<UNK>"
@@ -48,12 +58,20 @@ MIN_WORD_FREQ = 2
 # Used to tune the smoothing for matrix B: emission probabilities
 K = 0.1
 
+# Treebank's tag for empty elements (traces like "*-1", "*T*-2", "0") that aren't spoken words.
+EMPTY_ELEMENT_TAG = "-NONE-"
+
 
 # Maps a raw word to the token the HMM observes: its lowercased form if it's in the vocabulary, otherwise <UNK>.
 # known_words should be a set for fast lookups, e.g. set(hmm.observations).
 def word_to_token(word: str, known_words: set) -> str:
     word = word.lower()
     return word if word in known_words else UNKNOWN_WORD
+
+
+# Drops empty elements so they don't take vocabulary slots or break the transition counts around them.
+def strip_empty_elements(sentence) -> list:
+    return [(word, tag) for word, tag in sentence if tag != EMPTY_ELEMENT_TAG]
 
 
 # Builds the emission-matrix vocabulary from a corpus.tagged_sents()-shaped iterable, i.e. an
@@ -73,11 +91,12 @@ def build_vocabulary(tagged_sents, min_word_freq: int = MIN_WORD_FREQ) -> list:
 
 
 # Trains an HMM whose states are Treebank POS tags and whose observations are vocabulary words.
-# Tags outside POS_TAGS (punctuation, -NONE-, ...) are skipped by train_supervised.
+# Empty elements (-NONE-) are stripped first; any other tag outside POS_TAGS is skipped by train_supervised.
 # NOTE: In the future, changing matrix B into a sparse matrix (via scipy.sparse) may be worthwhile if memory becomes an issue.
 def train_pos_tagger(
     tagged_sents, min_word_freq: int = MIN_WORD_FREQ, k: float = K
 ) -> HiddenMarkovModel:
+    tagged_sents = [strip_empty_elements(sentence) for sentence in tagged_sents]
     vocabulary = build_vocabulary(tagged_sents, min_word_freq)
     known_words = set(vocabulary)
     labeled_sequences = (
