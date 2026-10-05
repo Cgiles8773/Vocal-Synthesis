@@ -39,11 +39,10 @@ POS_TAGS = (
     "WP",
     "WP$",
     "WRB",
-    "<UNK>",
 )
 
 UNKNOWN_WORD = "<UNK>"
-# Training words seen at most this many times are folded into <UNK> instead of getting their own vocabulary slot.
+# Training words seen fewer than this many times are folded into <UNK> instead of getting their own vocabulary slot.
 MIN_WORD_FREQ = 2
 
 # Used to tune the smoothing for matrix B: emission probabilities

@@ -1,11 +1,14 @@
 from nltk.corpus import treebank
 
-from .pos_tagger_training import train_pos_tagger
+from .pos_tagger_training import train_pos_tagger, word_to_token
 
 
 class PosTagger:
     def __init__(self):
         self.model = train_pos_tagger(treebank.tagged_sents())
+        self.known_words = set(self.model.observations)
 
     def get_tags(self, sentence: list[str]) -> list[str]:
-        return self.model.decode(sentence)
+        tokens = [word_to_token(word, self.known_words) for word in sentence]
+        state_ids, _ = self.model.decode(tokens)
+        return [self.model.states[i] for i in state_ids]
