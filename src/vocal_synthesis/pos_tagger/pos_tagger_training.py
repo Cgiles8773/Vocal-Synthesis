@@ -53,6 +53,23 @@ POS_TAGS = (
 )
 
 UNKNOWN_WORD = "<UNK>"
+
+# Unknown words are mapped to one of these classes by their spelling, so B can learn e.g. that an
+# unknown "-ing" word is probably VBG. Checked in order, so longer suffixes must come before
+# shorter ones they end with ("ness" before "s").
+UNKNOWN_SUFFIXES = (
+    "ing", "ed", "ly", "tion", "ness", "ment", "able", "ous", "ive", "al", "s",
+)
+UNKNOWN_NUMBER = "<UNK-NUM>"
+UNKNOWN_CAPITALIZED = "<UNK-CAP>"
+UNKNOWN_HYPHENATED = "<UNK-HYPHEN>"
+UNKNOWN_CLASSES = (
+    UNKNOWN_NUMBER,
+    UNKNOWN_CAPITALIZED,
+    *(f"<UNK-{suffix}>" for suffix in UNKNOWN_SUFFIXES),
+    UNKNOWN_HYPHENATED,
+    UNKNOWN_WORD,
+)
 # Training words seen fewer than this many times are folded into <UNK> instead of getting their own vocabulary slot.
 MIN_WORD_FREQ = 2
 
@@ -63,11 +80,33 @@ K = 0.1
 EMPTY_ELEMENT_TAG = "-NONE-"
 
 
-# Maps a raw word to the token the HMM observes: its lowercased form if it's in the vocabulary, otherwise <UNK>.
-# known_words should be a set for fast lookups, e.g. set(hmm.observations).
-def word_to_token(word: str, known_words: set) -> str:
-    word = word.lower()
-    return word if word in known_words else UNKNOWN_WORD
+# Picks the unknown-word class for a word outside the vocabulary.
+# is_first: the first word of a sentence is capitalized anyway, so it doesn't count as a capitalized word.
+def unknown_class(word: str, is_first: bool = False) -> str:
+    if any(ch.isdigit() for ch in word):
+        return UNKNOWN_NUMBER
+    # Checked on the raw word, before lowercasing
+    if word[:1].isupper() and not is_first:
+        return UNKNOWN_CAPITALIZED
+    lower = word.lower()
+    for suffix in UNKNOWN_SUFFIXES:
+        if lower.endswith(suffix):
+            return f"<UNK-{suffix}>"
+    if "-" in word:
+        return UNKNOWN_HYPHENATED
+    return UNKNOWN_WORD
+
+
+# Maps a raw word to the token the HMM observes: its lowercased form if it's in the vocabulary,
+# otherwise its unknown-word class. known_words should be a set for fast lookups, e.g. set(hmm.observations).
+def word_to_token(word: str, known_words: set, is_first: bool = False) -> str:
+    lower = word.lower()
+    return lower if lower in known_words else unknown_class(word, is_first)
+
+
+# Maps a whole sentence of raw words to HMM tokens.
+def sentence_to_tokens(words, known_words: set) -> list:
+    return [word_to_token(word, known_words, i == 0) for i, word in enumerate(words)]
 
 
 # Drops empty elements so they don't take vocabulary slots or break the transition counts around them.
@@ -87,7 +126,7 @@ def build_vocabulary(tagged_sents, min_word_freq: int = MIN_WORD_FREQ) -> list:
     vocabulary = sorted(
         word for word, count in word_counts.items() if count >= min_word_freq
     )
-    vocabulary.append(UNKNOWN_WORD)
+    vocabulary.extend(UNKNOWN_CLASSES)
     return vocabulary
 
 
@@ -100,8 +139,13 @@ def train_pos_tagger(
     tagged_sents = [strip_empty_elements(sentence) for sentence in tagged_sents]
     vocabulary = build_vocabulary(tagged_sents, min_word_freq)
     known_words = set(vocabulary)
+    # Rare training words are mapped to their unknown-word class here, which is how B learns the
+    # class probabilities: words seen once in training stand in for unknown words at test time.
     labeled_sequences = (
-        [(word_to_token(word, known_words), tag) for word, tag in sentence]
+        list(zip(
+            sentence_to_tokens([word for word, _ in sentence], known_words),
+            [tag for _, tag in sentence],
+        ))
         for sentence in tagged_sents
     )
     return HiddenMarkovModel(POS_TAGS, vocabulary).train_supervised(
@@ -123,7 +167,7 @@ def split_sentences(
 
 
 # Tags every test sentence and compares against the gold tags.
-# Returns token accuracy (the standard POS metric), accuracy on words the model maps to <UNK>,
+# Returns token accuracy (the standard POS metric), accuracy on words outside the vocabulary,
 # and the fraction of sentences tagged entirely correctly.
 def evaluate(hmm: HiddenMarkovModel, test_sents) -> dict:
     known_words = set(hmm.observations)
@@ -136,7 +180,7 @@ def evaluate(hmm: HiddenMarkovModel, test_sents) -> dict:
         if not sentence:
             continue
         words, gold_tags = zip(*sentence)
-        observed = [word_to_token(word, known_words) for word in words]
+        observed = sentence_to_tokens(words, known_words)
         state_ids, _ = hmm.decode(observed)
         predicted_tags = [hmm.states[i] for i in state_ids]
 
@@ -145,7 +189,7 @@ def evaluate(hmm: HiddenMarkovModel, test_sents) -> dict:
             hit = gold == predicted
             tokens += 1
             correct += hit
-            if token == UNKNOWN_WORD:
+            if token in UNKNOWN_CLASSES:
                 unknown_tokens += 1
                 unknown_correct += hit
             sentence_correct &= hit
