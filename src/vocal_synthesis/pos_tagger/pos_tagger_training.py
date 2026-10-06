@@ -1,3 +1,4 @@
+import random
 from collections import Counter
 
 from ..hidden_markov_models.hidden_markov_model import HiddenMarkovModel
@@ -108,11 +109,71 @@ def train_pos_tagger(
     )
 
 
+# Holds out part of the sentences so accuracy is measured on text the model never saw.
+# Split before train_pos_tagger, so the vocabulary is built from training sentences only and
+# words that only appear in the test set really are unknown to the model.
+def split_sentences(
+    tagged_sents, test_fraction: float = 0.1, seed: int = 0
+) -> tuple[list, list]:
+    sentences = list(tagged_sents)
+    # Seeded shuffle, so the split is reproducible
+    random.Random(seed).shuffle(sentences)
+    cut = int(len(sentences) * (1 - test_fraction))
+    return sentences[:cut], sentences[cut:]
+
+
+# Tags every test sentence and compares against the gold tags.
+# Returns token accuracy (the standard POS metric), accuracy on words the model maps to <UNK>,
+# and the fraction of sentences tagged entirely correctly.
+def evaluate(hmm: HiddenMarkovModel, test_sents) -> dict:
+    known_words = set(hmm.observations)
+    tokens = correct = 0
+    unknown_tokens = unknown_correct = 0
+    sentences = correct_sentences = 0
+
+    for sentence in test_sents:
+        sentence = strip_empty_elements(sentence)
+        if not sentence:
+            continue
+        words, gold_tags = zip(*sentence)
+        observed = [word_to_token(word, known_words) for word in words]
+        state_ids, _ = hmm.decode(observed)
+        predicted_tags = [hmm.states[i] for i in state_ids]
+
+        sentence_correct = True
+        for token, gold, predicted in zip(observed, gold_tags, predicted_tags):
+            hit = gold == predicted
+            tokens += 1
+            correct += hit
+            if token == UNKNOWN_WORD:
+                unknown_tokens += 1
+                unknown_correct += hit
+            sentence_correct &= hit
+        sentences += 1
+        correct_sentences += sentence_correct
+
+    return {
+        "accuracy": correct / tokens if tokens else 0.0,
+        "unknown_accuracy": unknown_correct / unknown_tokens if unknown_tokens else 0.0,
+        "sentence_accuracy": correct_sentences / sentences if sentences else 0.0,
+        "tokens": tokens,
+        "unknown_tokens": unknown_tokens,
+    }
+
+
 if __name__ == "__main__":
     from nltk.corpus import treebank
 
-    hmm = train_pos_tagger(treebank.tagged_sents())
+    train_sents, test_sents = split_sentences(treebank.tagged_sents())
+    hmm = train_pos_tagger(train_sents)
 
     print(
         f"pi: {hmm.pi.shape}, A: {hmm.A.shape}, B: {hmm.B.shape}, |V|: {len(hmm.observations)}"
+    )
+
+    results = evaluate(hmm, test_sents)
+    print(
+        f"Token accuracy: {results['accuracy']:.2%} ({results['tokens']} tokens)\n"
+        f"Unknown-word accuracy: {results['unknown_accuracy']:.2%} ({results['unknown_tokens']} tokens)\n"
+        f"Sentence accuracy: {results['sentence_accuracy']:.2%}"
     )
