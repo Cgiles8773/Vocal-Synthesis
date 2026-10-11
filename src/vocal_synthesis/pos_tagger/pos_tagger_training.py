@@ -1,6 +1,7 @@
 import random
 from collections import Counter
 
+from .. import cmudict_lookup as cl
 from ..hidden_markov_models.hidden_markov_model import HiddenMarkovModel
 
 POS_TAGS = (
@@ -217,6 +218,126 @@ def evaluate(hmm: HiddenMarkovModel, test_sents) -> dict:
     }
 
 
+# Detailed error breakdown in one pass over the test set: everything evaluate() reports, plus which
+# tags get confused, per-tag error rates, accuracy per unknown-word class, and heteronym accuracy.
+# Heteronyms are scored two ways: exact tag, and whether the predicted tag picks the same cmudict
+# pronunciation as the gold tag (resolve_heteronym_index). The second is what matters for speech:
+# tagging "record" as NNS instead of NN is a tag error, but still picks the noun reading.
+# Only heteronyms in HETERONYM_POS_MAP count, since the tag has no effect on the others.
+def error_breakdown(hmm: HiddenMarkovModel, test_sents) -> dict:
+    known_words = set(hmm.observations)
+    confusions = Counter()  # (gold, predicted) -> count, errors only
+    tag_errors = Counter()
+    tag_totals = Counter()
+    class_correct = Counter()  # observed token class: "known" or an unknown-word class
+    class_totals = Counter()
+    heteronym_tags = heteronym_readings = heteronym_totals = 0
+    tokens = correct = 0
+    sentences = correct_sentences = 0
+
+    for sentence in test_sents:
+        sentence = strip_empty_elements(sentence)
+        if not sentence:
+            continue
+        words, gold_tags = zip(*sentence)
+        observed = sentence_to_tokens(words, known_words)
+        state_ids, _ = hmm.decode(observed)
+        predicted_tags = [hmm.states[i] for i in state_ids]
+
+        sentence_correct = True
+        for word, token, gold, predicted in zip(
+            words, observed, gold_tags, predicted_tags
+        ):
+            hit = gold == predicted
+            tokens += 1
+            correct += hit
+            sentence_correct &= hit
+            tag_totals[gold] += 1
+            if not hit:
+                tag_errors[gold] += 1
+                confusions[(gold, predicted)] += 1
+
+            token_class = token if token in UNKNOWN_CLASSES else "known"
+            class_totals[token_class] += 1
+            class_correct[token_class] += hit
+
+            lower = word.lower()
+            if lower in cl.HETERONYM_POS_MAP:
+                heteronym_totals += 1
+                heteronym_tags += hit
+                heteronym_readings += cl.resolve_heteronym_index(
+                    lower, predicted
+                ) == cl.resolve_heteronym_index(lower, gold)
+        sentences += 1
+        correct_sentences += sentence_correct
+
+    unknown_totals = sum(class_totals[c] for c in UNKNOWN_CLASSES)
+    unknown_correct = sum(class_correct[c] for c in UNKNOWN_CLASSES)
+    return {
+        "tokens": tokens,
+        "accuracy": correct / tokens if tokens else 0.0,
+        "unknown_tokens": unknown_totals,
+        "unknown_accuracy": unknown_correct / unknown_totals if unknown_totals else 0.0,
+        "sentence_accuracy": correct_sentences / sentences if sentences else 0.0,
+        "confusions": confusions,
+        "tag_errors": tag_errors,
+        "tag_totals": tag_totals,
+        "class_correct": class_correct,
+        "class_totals": class_totals,
+        "heteronym_tokens": heteronym_totals,
+        "heteronym_tag_accuracy": (
+            heteronym_tags / heteronym_totals if heteronym_totals else 0.0
+        ),
+        "heteronym_reading_accuracy": (
+            heteronym_readings / heteronym_totals if heteronym_totals else 0.0
+        ),
+    }
+
+
+def print_breakdown(results: dict, top_n: int = 15, min_count: int = 20) -> None:
+    total_errors = sum(results["confusions"].values())
+    print(
+        f"Token accuracy: {results['accuracy']:.2%} ({results['tokens']} tokens, {total_errors} errors)\n"
+        f"Unknown-word accuracy: {results['unknown_accuracy']:.2%} ({results['unknown_tokens']} tokens)\n"
+        f"Sentence accuracy: {results['sentence_accuracy']:.2%}"
+    )
+
+    print("\nHeteronyms whose reading depends on the tag:")
+    if results["heteronym_tokens"]:
+        print(
+            f"  {results['heteronym_tokens']} tokens   exact tag {results['heteronym_tag_accuracy']:7.2%}"
+            f"   correct pronunciation {results['heteronym_reading_accuracy']:7.2%}"
+        )
+    else:
+        print("  none in the test set")
+
+    print("\nBy token class (accuracy, share of all errors):")
+    for token_class in ("known", *UNKNOWN_CLASSES):
+        total = results["class_totals"][token_class]
+        if not total:
+            continue
+        hits = results["class_correct"][token_class]
+        print(
+            f"  {token_class:<13} {total:6d} tokens   {hits / total:7.2%}"
+            f"   {(total - hits) / total_errors:6.1%} of errors"
+        )
+
+    print(f"\nTop {top_n} confusions (gold -> predicted):")
+    for (gold, predicted), count in results["confusions"].most_common(top_n):
+        print(
+            f"  {gold:>5} -> {predicted:<5} {count:5d}   {count / total_errors:5.1%} of errors"
+        )
+
+    print(f"\nWorst tags (error rate, at least {min_count} occurrences):")
+    rates = [
+        (results["tag_errors"][tag] / total, tag, total)
+        for tag, total in results["tag_totals"].items()
+        if total >= min_count
+    ]
+    for rate, tag, total in sorted(rates, reverse=True)[:top_n]:
+        print(f"  {tag:<5} {rate:7.2%}   ({total} occurrences)")
+
+
 if __name__ == "__main__":
     from nltk.corpus import treebank
 
@@ -227,9 +348,5 @@ if __name__ == "__main__":
         f"pi: {hmm.pi.shape}, A: {hmm.A.shape}, B: {hmm.B.shape}, |V|: {len(hmm.observations)}"
     )
 
-    results = evaluate(hmm, test_sents)
-    print(
-        f"Token accuracy: {results['accuracy']:.2%} ({results['tokens']} tokens)\n"
-        f"Unknown-word accuracy: {results['unknown_accuracy']:.2%} ({results['unknown_tokens']} tokens)\n"
-        f"Sentence accuracy: {results['sentence_accuracy']:.2%}"
-    )
+    # error_breakdown also computes everything evaluate() reports, so the test set is only decoded once.
+    print_breakdown(error_breakdown(hmm, test_sents))
