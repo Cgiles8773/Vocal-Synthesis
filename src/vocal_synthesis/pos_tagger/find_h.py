@@ -8,14 +8,18 @@ from nltk.corpus import cmudict
 
 d = cmudict.dict()  # word -> list of pronunciations (lists of ARPAbet phones)
 
+
 def stress_pattern(pron):
     return tuple(int(p[-1]) for p in pron if p[-1].isdigit())
+
 
 def primary_stress_idx(pron):
     return stress_pattern(pron).index(1) if 1 in stress_pattern(pron) else None
 
+
 def strip_stress(pron):
     return tuple(re.sub(r"\d", "", p) for p in pron)
+
 
 # 1. Every word with more than one distinct pronunciation (the superset)
 multi = {w: ps for w, ps in d.items() if len({tuple(p) for p in ps}) > 1}
@@ -23,14 +27,14 @@ multi = {w: ps for w, ps in d.items() if len({tuple(p) for p in ps}) > 1}
 # 2. Stress-shift heteronyms (record, present, object, conduct, permit...):
 #    the pronunciations put primary stress on different syllables
 stress_shift = {
-    w: ps for w, ps in multi.items()
-    if len({primary_stress_idx(p) for p in ps}) > 1
+    w: ps for w, ps in multi.items() if len({primary_stress_idx(p) for p in ps}) > 1
 }
 
 # 3. Vowel-change heteronyms (lead, wind, tear, bass, live, wound, bow...):
 #    same number of syllables and same stress, but the phones differ
 vowel_change = {
-    w: ps for w, ps in multi.items()
+    w: ps
+    for w, ps in multi.items()
     if w not in stress_shift
     and len({stress_pattern(p) for p in ps}) == 1
     and len({strip_stress(p) for p in ps}) > 1
@@ -52,13 +56,45 @@ VERB_TAGS = {"VB", "VBD", "VBG", "VBN", "VBP", "VBZ"}
 ADJ_TAGS = {"JJ", "JJR", "JJS"}
 
 ARPABET_TO_IPA = {
-    "AA": "ɑ", "AE": "æ", "AH": "ə", "AO": "ɔ", "AW": "aʊ", "AY": "aɪ",
-    "EH": "ɛ", "ER": "ɚ", "EY": "eɪ", "IH": "ɪ", "IY": "i", "OW": "oʊ",
-    "OY": "ɔɪ", "UH": "ʊ", "UW": "u",
-    "B": "b", "CH": "ʧ", "D": "d", "DH": "ð", "F": "f", "G": "ɡ", "HH": "h",
-    "JH": "ʤ", "K": "k", "L": "l", "M": "m", "N": "n", "NG": "ŋ", "P": "p",
-    "R": "ɹ", "S": "s", "SH": "ʃ", "T": "t", "TH": "θ", "V": "v", "W": "w",
-    "Y": "j", "Z": "z", "ZH": "ʒ",
+    "AA": "ɑ",
+    "AE": "æ",
+    "AH": "ə",
+    "AO": "ɔ",
+    "AW": "aʊ",
+    "AY": "aɪ",
+    "EH": "ɛ",
+    "ER": "ɚ",
+    "EY": "eɪ",
+    "IH": "ɪ",
+    "IY": "i",
+    "OW": "oʊ",
+    "OY": "ɔɪ",
+    "UH": "ʊ",
+    "UW": "u",
+    "B": "b",
+    "CH": "ʧ",
+    "D": "d",
+    "DH": "ð",
+    "F": "f",
+    "G": "ɡ",
+    "HH": "h",
+    "JH": "ʤ",
+    "K": "k",
+    "L": "l",
+    "M": "m",
+    "N": "n",
+    "NG": "ŋ",
+    "P": "p",
+    "R": "ɹ",
+    "S": "s",
+    "SH": "ʃ",
+    "T": "t",
+    "TH": "θ",
+    "V": "v",
+    "W": "w",
+    "Y": "j",
+    "Z": "z",
+    "ZH": "ʒ",
 }
 IPA_VOWELS = set("aeiouæɑɒɔəɛɜɚɝɪʊʌ")
 
@@ -95,12 +131,14 @@ def load_wiki_homographs(path=WIKI_HOMOGRAPH_PATH):
     senses = {}
     with open(path, encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f, delimiter="\t"):
-            senses.setdefault(row["homograph"].lower(), []).append({
-                "wordid": row["wordid"],
-                "label": row["label"],
-                "ipa": row["pronunciation"],
-                "pos_tags": penn_tags(row["wordid"], row["label"]),
-            })
+            senses.setdefault(row["homograph"].lower(), []).append(
+                {
+                    "wordid": row["wordid"],
+                    "label": row["label"],
+                    "ipa": row["pronunciation"],
+                    "pos_tags": penn_tags(row["wordid"], row["label"]),
+                }
+            )
     return senses
 
 
@@ -112,7 +150,7 @@ def _ipa_segments(ipa):
 def _ipa_primary_stress_idx(ipa):
     if "'" not in ipa:
         return None
-    before = re.sub(r"[ˌː0-9]", "", ipa[:ipa.index("'")])
+    before = re.sub(r"[ˌː0-9]", "", ipa[: ipa.index("'")])
     nuclei = re.findall(f"[{''.join(IPA_VOWELS)}]+", before)
     return len(nuclei)
 
@@ -136,10 +174,13 @@ def match_sense(phones, senses):
     only in stress and vowel reduction (permit, abstract, escort)."""
     ipa = _arpabet_to_ipa(phones)
     stress = _arpabet_primary_stress_idx(phones)
-    return max(senses, key=lambda sense: (
-        SequenceMatcher(None, ipa, _ipa_segments(sense["ipa"])).ratio()
-        + 0.2 * (_ipa_primary_stress_idx(sense["ipa"]) == stress)
-    ))
+    return max(
+        senses,
+        key=lambda sense: (
+            SequenceMatcher(None, ipa, _ipa_segments(sense["ipa"])).ratio()
+            + 0.2 * (_ipa_primary_stress_idx(sense["ipa"]) == stress)
+        ),
+    )
 
 
 def wiki_heteronym_rows():
@@ -152,6 +193,7 @@ def wiki_heteronym_rows():
             sense = match_sense(phones, senses[w])
             rows.append((w, phones, sense["wordid"], sense["pos_tags"]))
     return rows
+
 
 wiki_rows = wiki_heteronym_rows()
 

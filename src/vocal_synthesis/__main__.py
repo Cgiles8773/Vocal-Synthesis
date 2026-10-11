@@ -7,6 +7,8 @@ from .pos_tagger import PosTagger
 HETERONYM = cl.HETERONYM
 dictionary = cmudict.dict()
 tagger = PosTagger()
+
+
 # TODO: Replace with a GUI later on
 def read_input() -> str | None:
     """Prompt for a line of text. None when the user quits (blank line,
@@ -18,12 +20,13 @@ def read_input() -> str | None:
         return None
     return text or None
 
+
 # What will this return, a sound? Phenomes? Arpabet?
 # TODO: Look into shape of data
 def lookup_pronounciation(words: list[str]) -> list[...]:
     prons = []
     for word in words:
-        #pos_tag(sentence)
+        # pos_tag(sentence)
         pos_tag(...)
         nxt_prons = lookup_cmudict(word, ...)
         if nxt_prons is not None:
@@ -31,7 +34,10 @@ def lookup_pronounciation(words: list[str]) -> list[...]:
         else:
             prons.append(generate_pronounciation(word))
     return prons
+
+
 SENTENCE_END = {".", "!", "?"}
+
 
 def split_sentences(words: list[str]) -> list[list[str]]:
     """Split normalized tokens into sentences, keeping each terminator
@@ -48,8 +54,10 @@ def split_sentences(words: list[str]) -> list[list[str]]:
         sentences.append(current)
     return sentences
 
+
 def pos_tag(sentence: list[str]) -> list[str]:
     return tagger.get_tags(sentence)
+
 
 def lookup_heteronym_with_pos(word: str, tag: str | None) -> list[str] | None:
     """Pick the cmudict pronunciation matching a Penn Treebank tag. Words
@@ -60,6 +68,7 @@ def lookup_heteronym_with_pos(word: str, tag: str | None) -> list[str] | None:
         return None
     idx = cl.resolve_heteronym_index(word, tag)
     return prons[idx if idx is not None else 0]
+
 
 def lookup_cmudict(word: str, tag: str | None = None) -> list[str] | None:
     if word in HETERONYM:
@@ -76,19 +85,21 @@ def lookup_cmudict(word: str, tag: str | None = None) -> list[str] | None:
     #   no result <class 'NoneType'>
     #   don't (apostrophe needed)
 
+
 def generate_pronounciation(word: str) -> list[None]:
     # Generate pronounciation via text_to_arpabet HMM
     ...
 
-def text_to_speech():
-    ...
+
+def text_to_speech(): ...
+
 
 def main() -> None:
     while (text := read_input()) is not None:
         # normalize for parsing
-        #plaintext = tn.normalize_as_list(text)
-        #plaintext = tn.normalize(text)
-        #print(plaintext)
+        # plaintext = tn.normalize_as_list(text)
+        # plaintext = tn.normalize(text)
+        # print(plaintext)
         words = tn.normalize_as_list(text)
         for sentence in split_sentences(words):
             print(sentence, pos_tag(sentence))
@@ -101,7 +112,6 @@ def main() -> None:
         #   for missing words:
         #   no result <class 'NoneType'>
         #   don't (apostrophe needed)
-
 
         # TODO: when we hit an ambiguous word
         #   try POS tagging

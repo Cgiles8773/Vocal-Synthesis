@@ -34,8 +34,18 @@ class Token:
 
 
 MONTHS = [
-    "january", "february", "march", "april", "may", "june",
-    "july", "august", "september", "october", "november", "december",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
 ]
 
 # Known abbreviations that always expand the same way regardless of
@@ -77,8 +87,17 @@ PERIODLESS_TITLES = {"mr": "Mr.", "mrs": "Mrs.", "ms": "Ms.", "dr": "Dr."}
 # come before a name, "versus" before its other side), so a period
 # after them is always the abbreviation's own, never a sentence end.
 NON_FINAL_READINGS = {
-    "mister", "missus", "miz", "doctor", "professor", "saint", "mount",
-    "versus", "approximately", "for example", "that is",
+    "mister",
+    "missus",
+    "miz",
+    "doctor",
+    "professor",
+    "saint",
+    "mount",
+    "versus",
+    "approximately",
+    "for example",
+    "that is",
 }
 
 # Multi-period abbreviations with a set reading; any other one
@@ -130,7 +149,11 @@ TOKEN_SPECS = [
     #     After ORDINAL/DECADE (which it would otherwise swallow: "21st",
     #     "1990s"), and before NUMBER so "3.5GHz" isn't cut into "3" +
     #     "." + "5GHz", with the "." mistaken for a sentence end. ---
-    ("MIXED_WORD", r"\b(?=[\w.]*\d)(?=[\w.]*[^\W\d_])[^\W_]+(?:\.\d+[^\W_]*)*\b", ["word"]),
+    (
+        "MIXED_WORD",
+        r"\b(?=[\w.]*\d)(?=[\w.]*[^\W\d_])[^\W_]+(?:\.\d+[^\W_]*)*\b",
+        ["word"],
+    ),
     # --- Plain integer / large number (before plain word) ---
     ("NUMBER", r"\b\d[\d,]*\b", ["cardinal_number"]),
     # --- Initialism / acronym candidate: 2-6 consecutive capital letters.
@@ -168,18 +191,61 @@ QUOTE_TRANSLATION = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"
 MISSING_APOSTROPHE = {
     contraction.replace("'", ""): contraction
     for contraction in [
-        "i'm", "i've",
-        "you're", "you've", "you'll", "you'd",
-        "he's", "he'd", "she's", "it'll", "it'd",
-        "we've", "they're", "they've", "they'll", "they'd",
-        "that's", "that'll", "there's", "there'll", "here's",
-        "what's", "what'll", "what're", "where's", "where'd",
-        "who's", "who'd", "who'll", "how's", "how'd", "why'd",
-        "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't",
-        "weren't", "haven't", "hasn't", "hadn't", "couldn't",
-        "shouldn't", "wouldn't", "mustn't", "needn't", "mightn't",
-        "ain't", "y'all",
-        "could've", "should've", "would've", "might've", "must've",
+        "i'm",
+        "i've",
+        "you're",
+        "you've",
+        "you'll",
+        "you'd",
+        "he's",
+        "he'd",
+        "she's",
+        "it'll",
+        "it'd",
+        "we've",
+        "they're",
+        "they've",
+        "they'll",
+        "they'd",
+        "that's",
+        "that'll",
+        "there's",
+        "there'll",
+        "here's",
+        "what's",
+        "what'll",
+        "what're",
+        "where's",
+        "where'd",
+        "who's",
+        "who'd",
+        "who'll",
+        "how's",
+        "how'd",
+        "why'd",
+        "don't",
+        "doesn't",
+        "didn't",
+        "isn't",
+        "aren't",
+        "wasn't",
+        "weren't",
+        "haven't",
+        "hasn't",
+        "hadn't",
+        "couldn't",
+        "shouldn't",
+        "wouldn't",
+        "mustn't",
+        "needn't",
+        "mightn't",
+        "ain't",
+        "y'all",
+        "could've",
+        "should've",
+        "would've",
+        "might've",
+        "must've",
     ]
 }
 
@@ -595,9 +661,25 @@ def disambiguate_caps_word(tokens: list[Token], index: int) -> Token:
 # Step 1 keyword lists for a bare 4-digit NUMBER: words next to it that
 # mark it as a year ("in 1999", "May 1999", "1999 AD").
 YEAR_PRECEDING_WORDS = {
-    "in", "since", "by", "from", "until", "till", "through", "during",
-    "circa", "year", "early", "late", "mid", "spring", "summer", "fall",
-    "autumn", "winter", *MONTHS,
+    "in",
+    "since",
+    "by",
+    "from",
+    "until",
+    "till",
+    "through",
+    "during",
+    "circa",
+    "year",
+    "early",
+    "late",
+    "mid",
+    "spring",
+    "summer",
+    "fall",
+    "autumn",
+    "winter",
+    *MONTHS,
 }
 YEAR_FOLLOWING_WORDS = {"ad", "bc", "bce", "ce"}
 
@@ -669,18 +751,53 @@ def disambiguate(tokens: list[Token]) -> list[Token]:
 # 13), and the token is then read digit by digit instead.
 
 ONES = [
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
-    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
-    "sixteen", "seventeen", "eighteen", "nineteen",
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
 ]
 TENS = [
-    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
-    "eighty", "ninety",
+    "",
+    "",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
 ]
-SCALES = [(10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, "thousand")]
+SCALES = [
+    (10**12, "trillion"),
+    (10**9, "billion"),
+    (10**6, "million"),
+    (1000, "thousand"),
+]
 IRREGULAR_ORDINALS = {
-    "one": "first", "two": "second", "three": "third", "five": "fifth",
-    "eight": "eighth", "nine": "ninth", "twelve": "twelfth",
+    "one": "first",
+    "two": "second",
+    "three": "third",
+    "five": "fifth",
+    "eight": "eighth",
+    "nine": "ninth",
+    "twelve": "twelfth",
 }
 MAGNITUDE_SUFFIXES = {"k": "thousand", "m": "million", "b": "billion"}
 # symbol -> (unit, units, subunit, subunits)
@@ -749,7 +866,7 @@ def year_words(n: int) -> str:
 
 
 def decimal_words(text: str) -> str:
-    """"3.14" -> "three point one four"."""
+    """ "3.14" -> "three point one four"."""
     whole, _, frac = text.replace(",", "").partition(".")
     words = cardinal_words(int(whole or "0"))
     return f"{words} point {_digits(frac)}" if frac else words
@@ -836,7 +953,7 @@ def _expand_currency(token: Token) -> str | None:
 
 
 def _expand_time(token: Token) -> str | None:
-    """"5:30 PM" -> "five thirty p m", "5:00" -> "five o'clock",
+    """ "5:30 PM" -> "five thirty p m", "5:00" -> "five o'clock",
     "14:00" -> "fourteen hundred", "9:05" -> "nine oh five"."""
     match = re.fullmatch(
         r"(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s?([AaPp])[Mm])?", token.text
@@ -879,7 +996,7 @@ def _expand_date_iso(token: Token) -> str | None:
 
 
 def _expand_decade(token: Token) -> str | None:
-    """"1990s" -> "nineteen nineties", "90s" -> "nineties"."""
+    """ "1990s" -> "nineteen nineties", "90s" -> "nineties"."""
     n = int(token.text[:-1])
     *head, last = (year_words(n) if n >= 1000 else cardinal_words(n)).split()
     last = last[:-1] + "ies" if last.endswith("y") else last + "s"
@@ -912,7 +1029,11 @@ def _expand_other_word(token: Token) -> str | None:
             prev_was_number = True
             continue
         if run.isdigit():
-            parts.append(_digits(run) if len(run) > 1 and run[0] == "0" else cardinal_words(int(run)))
+            parts.append(
+                _digits(run)
+                if len(run) > 1 and run[0] == "0"
+                else cardinal_words(int(run))
+            )
             prev_was_number = True
             continue
         if prev_was_number and run.lower() in ("am", "pm"):
@@ -920,7 +1041,11 @@ def _expand_other_word(token: Token) -> str | None:
         elif prev_was_number and run == "s":
             # plural of the number itself: "MP3s" -> "m p threes"
             last = parts[-1]
-            parts[-1] = last[:-1] + "ies" if last.endswith("y") else last + ("es" if last.endswith("x") else "s")
+            parts[-1] = (
+                last[:-1] + "ies"
+                if last.endswith("y")
+                else last + ("es" if last.endswith("x") else "s")
+            )
         else:
             parts.append(_letter_run_words(run))
         prev_was_number = False
@@ -932,7 +1057,7 @@ def _expand_phone(token: Token) -> str | None:
 
 
 def _expand_dotted_abbreviation(token: Token) -> str | None:
-    """"e.g." -> "for example", "U.S." -> "u s", "p.m." -> "p m"."""
+    """ "e.g." -> "for example", "U.S." -> "u s", "p.m." -> "p m"."""
     key = token.text.lower()
     if key in DOTTED_ABBREVIATIONS:
         return DOTTED_ABBREVIATIONS[key]
@@ -979,7 +1104,11 @@ def resolve_symbols(tokens: list[Token]) -> list[Token]:
             continue
         if token.pattern_name != SYMBOL or token.text not in ("-", "#"):
             continue
-        if nxt is None or nxt.start != token.end or nxt.pattern_name not in NUMERIC_PATTERNS:
+        if (
+            nxt is None
+            or nxt.start != token.end
+            or nxt.pattern_name not in NUMERIC_PATTERNS
+        ):
             continue
         prev_attached = prev is not None and prev.end == token.start
         if token.text == "#":
@@ -999,7 +1128,7 @@ def _render_symbol(token: Token) -> str:
 
 
 def _strip_accents(text: str) -> str:
-    """"café" -> "cafe", so words match the (ASCII) pronouncing
+    """ "café" -> "cafe", so words match the (ASCII) pronouncing
     dictionary."""
     decomposed = unicodedata.normalize("NFD", text)
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))

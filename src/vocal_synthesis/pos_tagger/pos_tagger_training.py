@@ -58,7 +58,17 @@ UNKNOWN_WORD = "<UNK>"
 # unknown "-ing" word is probably VBG. Checked in order, so longer suffixes must come before
 # shorter ones they end with ("ness" before "s").
 UNKNOWN_SUFFIXES = (
-    "ing", "ed", "ly", "tion", "ness", "ment", "able", "ous", "ive", "al", "s",
+    "ing",
+    "ed",
+    "ly",
+    "tion",
+    "ness",
+    "ment",
+    "able",
+    "ous",
+    "ive",
+    "al",
+    "s",
 )
 UNKNOWN_NUMBER = "<UNK-NUM>"
 UNKNOWN_CAPITALIZED = "<UNK-CAP>"
@@ -142,10 +152,12 @@ def train_pos_tagger(
     # Rare training words are mapped to their unknown-word class here, which is how B learns the
     # class probabilities: words seen once in training stand in for unknown words at test time.
     labeled_sequences = (
-        list(zip(
-            sentence_to_tokens([word for word, _ in sentence], known_words),
-            [tag for _, tag in sentence],
-        ))
+        list(
+            zip(
+                sentence_to_tokens([word for word, _ in sentence], known_words),
+                [tag for _, tag in sentence],
+            )
+        )
         for sentence in tagged_sents
     )
     return HiddenMarkovModel(POS_TAGS, vocabulary).train_supervised(

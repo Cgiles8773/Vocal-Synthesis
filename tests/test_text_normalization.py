@@ -33,11 +33,20 @@ def test_token_candidates_default_is_independent_per_instance():
 
 class TestResolveAbbreviation:
     def test_unambiguous_abbreviation_resolves_to_its_spoken_form(self):
-        assert tn._resolve_abbreviation("Mr.") == ("UNAMBIGUOUS_ABBREVIATION", ["mister"])
+        assert tn._resolve_abbreviation("Mr.") == (
+            "UNAMBIGUOUS_ABBREVIATION",
+            ["mister"],
+        )
 
     def test_lookup_is_case_insensitive(self):
-        assert tn._resolve_abbreviation("mr.") == ("UNAMBIGUOUS_ABBREVIATION", ["mister"])
-        assert tn._resolve_abbreviation("MR.") == ("UNAMBIGUOUS_ABBREVIATION", ["mister"])
+        assert tn._resolve_abbreviation("mr.") == (
+            "UNAMBIGUOUS_ABBREVIATION",
+            ["mister"],
+        )
+        assert tn._resolve_abbreviation("MR.") == (
+            "UNAMBIGUOUS_ABBREVIATION",
+            ["mister"],
+        )
 
     def test_dr_is_ambiguous_between_doctor_and_drive(self):
         assert tn._resolve_abbreviation("Dr.") == (
@@ -462,10 +471,14 @@ class TestTokenizeEndToEnd:
     [
         pytest.param("0", "zero", id="zero"),
         pytest.param("21", "twenty one", id="two_digit"),
-        pytest.param("12,345", "twelve thousand three hundred forty five", id="comma_grouped"),
+        pytest.param(
+            "12,345", "twelve thousand three hundred forty five", id="comma_grouped"
+        ),
         pytest.param("1000000", "one million", id="million"),
         pytest.param("007", "zero zero seven", id="leading_zero_read_as_digits"),
-        pytest.param("1500 people", "one thousand five hundred people", id="four_digits_as_count"),
+        pytest.param(
+            "1500 people", "one thousand five hundred people", id="four_digits_as_count"
+        ),
         pytest.param("in 1999", "in nineteen ninety nine", id="year_after_in"),
         pytest.param("May 1905", "may nineteen oh five", id="year_after_month"),
         pytest.param("by 2005", "by two thousand five", id="year_2000s"),
@@ -482,22 +495,38 @@ class TestTokenizeEndToEnd:
         pytest.param("$5.50", "five dollars and fifty cents", id="currency"),
         pytest.param("$1", "one dollar", id="currency_singular"),
         pytest.param("$0.99", "ninety nine cents", id="currency_cents_only"),
-        pytest.param("$1.5M", "one point five million dollars", id="currency_magnitude"),
+        pytest.param(
+            "$1.5M", "one point five million dollars", id="currency_magnitude"
+        ),
         pytest.param("5:30 PM", "five thirty p m", id="time_meridiem"),
         pytest.param("5:00", "five o'clock", id="time_on_the_hour"),
         pytest.param("9:05", "nine oh five", id="time_single_digit_minute"),
         pytest.param("14:00", "fourteen hundred", id="time_24_hour"),
         pytest.param("3/4/2024", "march fourth twenty twenty four", id="date_slash"),
-        pytest.param("25/12/1999", "december twenty fifth nineteen ninety nine", id="date_day_first"),
+        pytest.param(
+            "25/12/1999",
+            "december twenty fifth nineteen ninety nine",
+            id="date_day_first",
+        ),
         pytest.param("2024-03-04", "march fourth twenty twenty four", id="date_iso"),
-        pytest.param("13/13/2020", "one three one three two zero two zero", id="invalid_date_as_digits"),
+        pytest.param(
+            "13/13/2020",
+            "one three one three two zero two zero",
+            id="invalid_date_as_digits",
+        ),
         pytest.param("555-1234", "five five five one two three four", id="phone"),
         pytest.param("3D", "three d", id="mixed_digit_then_letter"),
         pytest.param("MP3", "m p three", id="mixed_letters_spelled_out"),
-        pytest.param("iPhone13", "iphone thirteen", id="mixed_pronounceable_letters_kept"),
+        pytest.param(
+            "iPhone13", "iphone thirteen", id="mixed_pronounceable_letters_kept"
+        ),
         pytest.param("24x7", "twenty four x seven", id="mixed_digits_both_sides"),
         pytest.param("10am", "ten a m", id="mixed_meridiem"),
-        pytest.param("3.5GHz.", "three point five g h z.", id="mixed_decimal_keeps_sentence_period"),
+        pytest.param(
+            "3.5GHz.",
+            "three point five g h z.",
+            id="mixed_decimal_keeps_sentence_period",
+        ),
         pytest.param("v2.0", "v two point zero", id="mixed_version"),
         pytest.param("MP3s", "m p threes", id="mixed_plural_number"),
     ],
@@ -514,7 +543,10 @@ class TestNormalizePlaintext:
         assert tn.normalize("Smith & Jones") == "smith and jones"
 
     def test_unmatched_text_is_kept_and_symbols_become_word_breaks(self):
-        assert tn.normalize('The well-known café (in "3D")') == "the well known cafe in three d"
+        assert (
+            tn.normalize('The well-known café (in "3D")')
+            == "the well known cafe in three d"
+        )
 
     def test_no_digits_survive_normalization(self):
         text = (
@@ -532,15 +564,29 @@ class TestNormalizePlaintext:
     "text, expected",
     [
         pytest.param("Mr. and Mrs. Jones", "mister and missus jones", id="titles"),
-        pytest.param("Prof. Lee vs. Dr. Kim", "professor lee versus doctor kim", id="versus_no_false_period"),
-        pytest.param("apples, pears, etc.", "apples, pears, et cetera.", id="etc_keeps_final_period"),
+        pytest.param(
+            "Prof. Lee vs. Dr. Kim",
+            "professor lee versus doctor kim",
+            id="versus_no_false_period",
+        ),
+        pytest.param(
+            "apples, pears, etc.",
+            "apples, pears, et cetera.",
+            id="etc_keeps_final_period",
+        ),
         pytest.param("Jan. 5", "january five", id="month"),
         pytest.param("e.g. this", "for example this", id="dotted_known"),
         pytest.param("the U.S. border", "the u s border", id="dotted_spelled_out"),
         pytest.param("at 5 p.m. today", "at five p m today", id="dotted_meridiem"),
         pytest.param("in the U.S.", "in the u s.", id="dotted_keeps_final_period"),
-        pytest.param("on Main St. Then we left", "on main street. then we left", id="restores_sentence_period"),
-        pytest.param("on Elm Dr., then", "on elm drive, then", id="no_double_period_before_comma"),
+        pytest.param(
+            "on Main St. Then we left",
+            "on main street. then we left",
+            id="restores_sentence_period",
+        ),
+        pytest.param(
+            "on Elm Dr., then", "on elm drive, then", id="no_double_period_before_comma"
+        ),
         pytest.param("Dr. Smith", "doctor smith", id="no_period_after_title"),
         pytest.param("naïve café", "naive cafe", id="accents_stripped"),
         pytest.param("pages 5-10", "pages five to ten", id="numeric_range"),
@@ -560,18 +606,43 @@ def test_normalize_abbreviations_and_symbols(text, expected):
 class TestNormalizeAsList:
     def test_splits_multi_word_readings_and_keeps_punctuation(self):
         assert tn.normalize_as_list("Dr. Smith paid $5.50, e.g. today.") == [
-            "doctor", "smith", "paid", "five", "dollars", "and", "fifty",
-            "cents", ",", "for", "example", "today", ".",
+            "doctor",
+            "smith",
+            "paid",
+            "five",
+            "dollars",
+            "and",
+            "fifty",
+            "cents",
+            ",",
+            "for",
+            "example",
+            "today",
+            ".",
         ]
 
     def test_each_punctuation_mark_is_its_own_entry(self):
         assert tn.normalize_as_list("Hi, Dr. Smith! Wait... why?") == [
-            "hi", ",", "doctor", "smith", "!", "wait", ".", ".", ".", "why", "?",
+            "hi",
+            ",",
+            "doctor",
+            "smith",
+            "!",
+            "wait",
+            ".",
+            ".",
+            ".",
+            "why",
+            "?",
         ]
 
     def test_restores_absorbed_sentence_period(self):
         assert tn.normalize_as_list("on Main St. Then") == [
-            "on", "main", "street", ".", "then",
+            "on",
+            "main",
+            "street",
+            ".",
+            "then",
         ]
 
     def test_abbreviation_period_is_not_a_punctuation_entry(self):
@@ -579,7 +650,13 @@ class TestNormalizeAsList:
 
     def test_symbols_are_word_breaks_or_spoken(self):
         assert tn.normalize_as_list('well-known (a+b) "3D"') == [
-            "well", "known", "a", "plus", "b", "three", "d",
+            "well",
+            "known",
+            "a",
+            "plus",
+            "b",
+            "three",
+            "d",
         ]
 
     def test_empty_text_gives_no_words(self):
@@ -617,7 +694,9 @@ class TestMissingApostrophe:
     def test_contraction_gets_its_apostrophe_back(self, text, expected):
         assert tn.normalize_as_list(text) == [expected]
 
-    @pytest.mark.parametrize("word", ["ill", "id", "its", "were", "wont", "cant", "well", "shed", "lets"])
+    @pytest.mark.parametrize(
+        "word", ["ill", "id", "its", "were", "wont", "cant", "well", "shed", "lets"]
+    )
     def test_real_words_are_left_alone(self, word):
         assert tn.normalize_as_list(word) == [word]
 
