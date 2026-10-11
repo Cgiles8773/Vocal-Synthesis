@@ -22,3 +22,6 @@ Alignment
 Letter to sound HMM
    Once implemented, it had poor accuracy ~12% total words correct, and ~69% phoneme accuracy.
    Fix: Train on letter windows instead of individual characters i.e. instead of k,n,i,g,h,t -> #kn, kni, nig, igh, ght, gh#
+
+
+   Make improvements to the tagger

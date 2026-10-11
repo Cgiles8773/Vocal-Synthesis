@@ -2,11 +2,22 @@ from nltk.corpus import cmudict
 
 from . import cmudict_lookup as cl
 from . import text_normalization as tn
+from .letter_to_arpabet import LetterToArpabet
 from .pos_tagger import PosTagger
 
 HETERONYM = cl.HETERONYM
+# Punctuation tokens that survive normalization. They pass through the pipeline unchanged, so
+# phoneme_to_sound can turn them into pauses.
+PUNCTUATION = {",", ";", ":", ".", "!", "?"}
+SENTENCE_END = {".", "!", "?"}
+# Goes between two adjacent words. Unlike punctuation it isn't a pause (words run together in speech),
+# so phoneme_to_sound should give it zero duration by default. Punctuation already marks a boundary,
+# so this never appears next to it.
+WORD_BOUNDARY = "|"
+
 dictionary = cmudict.dict()
 tagger = PosTagger()
+lta = LetterToArpabet()
 
 
 # TODO: Replace with a GUI later on
@@ -19,24 +30,6 @@ def read_input() -> str | None:
         print()
         return None
     return text or None
-
-
-# What will this return, a sound? Phenomes? Arpabet?
-# TODO: Look into shape of data
-def lookup_pronounciation(words: list[str]) -> list[...]:
-    prons = []
-    for word in words:
-        # pos_tag(sentence)
-        pos_tag(...)
-        nxt_prons = lookup_cmudict(word, ...)
-        if nxt_prons is not None:
-            prons.append(nxt_prons)
-        else:
-            prons.append(generate_pronounciation(word))
-    return prons
-
-
-SENTENCE_END = {".", "!", "?"}
 
 
 def split_sentences(words: list[str]) -> list[list[str]]:
@@ -59,6 +52,17 @@ def pos_tag(sentence: list[str]) -> list[str]:
     return tagger.get_tags(sentence)
 
 
+# Pronunciations are unstressed throughout, to match the letter to ARPAbet model, which is trained on
+# stress-stripped CMUdict entries: "EH1" -> "EH".
+# TODO: Keep stress markers. Stress decides which syllable is emphasized (and longer/louder) in
+#   synthesis, and it's the only difference between some heteronyms: "insult" the noun (IH1 N S AH2 L T)
+#   and the verb (IH0 N S AH1 L T) are identical once stripped, so the POS tag currently has no effect
+#   on them. Doing this would mean predicting stress for generated words too, either as a separate
+#   pass or by training letter to ARPAbet on stressed phonemes (which roughly triples the vowel states).
+def strip_stress(pron: list[str]) -> list[str]:
+    return [phoneme.rstrip("012") for phoneme in pron]
+
+
 def lookup_heteronym_with_pos(word: str, tag: str | None) -> list[str] | None:
     """Pick the cmudict pronunciation matching a Penn Treebank tag. Words
     cmudict only has one reading for use that reading; words cmudict lacks
@@ -71,53 +75,66 @@ def lookup_heteronym_with_pos(word: str, tag: str | None) -> list[str] | None:
 
 
 def lookup_cmudict(word: str, tag: str | None = None) -> list[str] | None:
+    """Unstressed cmudict pronunciation of a lowercase word, or None if cmudict
+    doesn't have it. Heteronyms use the tag to pick a reading; any other word
+    with several readings uses the first."""
     if word in HETERONYM:
-        return lookup_heteronym_with_pos(word, tag)
-    prons = dictionary.get(word)
-    return prons[0] if prons else None
-
-    # if len(result) > 1, default to first (no if needed in this case.)
-
-    # cmudict.dict(lowercase word) -> list[list[str]]
-    #   for heteronyms: (A heteronym would be in the list described by wordids.tsv )
-    #   cmudict.dict().get("lead") -> [['L', 'EH1', 'D'], ['L', 'IY1', 'D']]
-    #   for missing words:
-    #   no result <class 'NoneType'>
-    #   don't (apostrophe needed)
+        pron = lookup_heteronym_with_pos(word, tag)
+    else:
+        prons = dictionary.get(word)
+        pron = prons[0] if prons else None
+    return strip_stress(pron) if pron is not None else None
 
 
-def generate_pronounciation(word: str) -> list[None]:
-    # Generate pronounciation via text_to_arpabet HMM
-    ...
+def generate_pronounciation(word: str) -> list[str]:
+    # Words CMUdict doesn't have are pronounced by the letter to ARPAbet HMM
+    return lta.get_phonemes(word)
 
 
-def text_to_speech(): ...
+def lookup_pronounciation(sentence: list[str]) -> list[str]:
+    """ARPAbet for one normalized sentence. Punctuation passes through unchanged,
+    so phoneme_to_sound can turn it into a pause, and WORD_BOUNDARY separates
+    adjacent words."""
+    # The tagger was never trained on punctuation, so tag the words alone.
+    words = [token for token in sentence if token not in PUNCTUATION]
+    tags = iter(pos_tag(words)) if words else iter(())
+
+    phonemes = []
+    previous_was_word = False
+    for token in sentence:
+        if token in PUNCTUATION:
+            phonemes.append(token)
+            previous_was_word = False
+            continue
+        if previous_was_word:
+            phonemes.append(WORD_BOUNDARY)
+        tag = next(tags)
+        pron = lookup_cmudict(token, tag)
+        if pron is None:
+            pron = generate_pronounciation(token)
+        phonemes.extend(pron)
+        previous_was_word = True
+    return phonemes
+
+
+def text_to_arpabet(text: str) -> list[str]:
+    """Raw text -> one flat list of unstressed ARPAbet phonemes, with punctuation
+    tokens left in place for pauses and WORD_BOUNDARY between adjacent words:
+    "Hi, Bob Smith." -> [HH, AY, ",", B, AA, B, "|", S, M, IH, TH, "."]"""
+    # No boundary is needed between sentences: split_sentences only ends a sentence at a terminator,
+    # so every sentence but the last already ends in punctuation.
+    arpabet = []
+    for sentence in split_sentences(tn.normalize_as_list(text)):
+        arpabet.extend(lookup_pronounciation(sentence))
+    return arpabet
 
 
 def main() -> None:
     while (text := read_input()) is not None:
-        # normalize for parsing
-        # plaintext = tn.normalize_as_list(text)
-        # plaintext = tn.normalize(text)
-        # print(plaintext)
-        words = tn.normalize_as_list(text)
-        for sentence in split_sentences(words):
-            print(sentence, pos_tag(sentence))
-
-        # TODO: look up words
-        # lookup_pronounciation()
-        # cmudict.dict(lowercase word) -> list[list[str]]
-        #   for heteronyms: (A heteronym would be in the list described by wordids.tsv )
-        #   cmudict.dict().get("lead") -> [['L', 'EH1', 'D'], ['L', 'IY1', 'D']]
-        #   for missing words:
-        #   no result <class 'NoneType'>
-        #   don't (apostrophe needed)
-
-        # TODO: when we hit an ambiguous word
-        #   try POS tagging
-        #   else try constructing pronunciation
-        # TODO: generate sound
-        # TODO: play
+        arpabet = text_to_arpabet(text)
+        print(" ".join(arpabet))
+        # TODO: phoneme_to_sound: generate audio from arpabet (punctuation -> pauses)
+        # TODO: play the audio
 
 
 if __name__ == "__main__":
