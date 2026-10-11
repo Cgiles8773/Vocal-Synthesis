@@ -1,0 +1,120 @@
+"""Source-filter synthesis: a glottal source (the buzz of the vocal folds)
+shaped by a cascade of formant resonators (the vocal tract). See PLAN.md for
+the theory behind each function."""
+
+import numpy as np
+
+from .phoneme_targets import VOWEL_FORMANTS
+
+# 16 kHz covers everything up to 8 kHz (the Nyquist frequency), which holds nearly all the information in
+# speech. Klatt (1980) used 10 kHz; 16 kHz leaves room for S and SH, whose energy sits around 4-8 kHz.
+SAMPLE_RATE = 16_000
+
+# F4 and F5 barely change from phoneme to phoneme, so they're fixed rather than looked up. They add the
+# high frequency "brightness" a voice has. Klatt's (1980) defaults for a male voice.
+FIXED_FORMANTS = [(3300, 250), (3750, 200)]
+
+# Fade in/out length. Starting or stopping a waveform abruptly makes an audible click.
+FADE_SECONDS = 0.01
+
+
+def glottal_source(
+    f0: float | np.ndarray,
+    n_samples: int,
+    sample_rate: int = SAMPLE_RATE,
+    open_quotient: float = 0.6,
+    speed_quotient: float = 2.0,
+) -> np.ndarray:
+    """Voiced excitation: a train of Rosenberg glottal pulses at pitch f0 (Hz),
+    differentiated to model radiation from the lips.
+
+    f0 can be a single value or one value per sample, so pitch contours work later
+    without changing this function. Each period is split into:
+      - opening: airflow rises smoothly as the vocal folds part
+      - closing: airflow falls, faster than it rose (speed_quotient = rise / fall)
+      - closed:  no airflow for the rest of the period (open_quotient = open / period)
+    """
+    f0 = np.broadcast_to(np.asarray(f0, dtype=float), (n_samples,))
+    # Phase runs 0 -> 1 over each pitch period. Accumulating it (rather than computing n * f0 / sr) keeps
+    # the pulses evenly spaced when f0 changes over time.
+    phase = np.cumsum(f0 / sample_rate) % 1.0
+
+    rise = open_quotient * speed_quotient / (1 + speed_quotient)
+    fall = open_quotient - rise
+    flow = np.zeros(n_samples)
+    opening = phase < rise
+    flow[opening] = 0.5 * (1 - np.cos(np.pi * phase[opening] / rise))
+    closing = (phase >= rise) & (phase < open_quotient)
+    flow[closing] = np.cos(0.5 * np.pi * (phase[closing] - rise) / fall)
+
+    # Sound radiating from the lips boosts high frequencies by about 6 dB per octave, which is
+    # approximately a derivative. The first difference is the discrete version.
+    return np.diff(flow, prepend=0.0)
+
+
+def resonator(
+    signal: np.ndarray,
+    frequency: float,
+    bandwidth: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Klatt's (1980) second-order digital resonator: passes energy near
+    `frequency` and attenuates the rest. `bandwidth` sets how sharp the peak is.
+
+        y[n] = A*x[n] + B*y[n-1] + C*y[n-2]
+
+    TODO (milestone 3): take per-sample frequency/bandwidth arrays so formants
+      can move between phonemes. Only the coefficients change; the loop stays.
+    """
+    T = 1 / sample_rate
+    C = -np.exp(-2 * np.pi * bandwidth * T)
+    B = 2 * np.exp(-np.pi * bandwidth * T) * np.cos(2 * np.pi * frequency * T)
+    A = (
+        1 - B - C
+    )  # unity gain at 0 Hz, so chaining resonators doesn't blow up the level
+
+    out = np.empty(len(signal))
+    y1 = y2 = 0.0
+    # Each output depends on the previous two, so this can't be vectorized with numpy.
+    # scipy.signal.lfilter does the same thing in C if this ever gets too slow.
+    for n, x in enumerate(signal.tolist()):
+        y = A * x + B * y1 + C * y2
+        out[n] = y
+        y2, y1 = y1, y
+    return out
+
+
+def fade(signal: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """Ramp the first and last FADE_SECONDS in and out to avoid clicks."""
+    n = min(int(FADE_SECONDS * sample_rate), len(signal) // 2)
+    envelope = np.ones(len(signal))
+    ramp = np.linspace(0.0, 1.0, n)
+    envelope[:n] = ramp
+    envelope[len(signal) - n :] = ramp[::-1]
+    return signal * envelope
+
+
+def normalize(signal: np.ndarray, peak: float = 0.9) -> np.ndarray:
+    """Scale so the loudest sample is `peak`. Samples outside [-1, 1] clip when
+    converted to 16 bit audio, so this leaves some headroom."""
+    loudest = np.max(np.abs(signal))
+    return signal * (peak / loudest) if loudest > 0 else signal
+
+
+def synthesize_vowel(
+    phoneme: str,
+    duration: float = 1.0,
+    f0: float = 120.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """A sustained vowel at a constant pitch: source -> F1..F5 resonators in
+    cascade. Returns float samples in [-1, 1]."""
+    if phoneme not in VOWEL_FORMANTS:
+        raise ValueError(
+            f"No formant targets for {phoneme!r} yet; add them to VOWEL_FORMANTS"
+        )
+
+    signal = glottal_source(f0, int(duration * sample_rate), sample_rate)
+    for frequency, bandwidth in VOWEL_FORMANTS[phoneme] + FIXED_FORMANTS:
+        signal = resonator(signal, frequency, bandwidth, sample_rate)
+    return normalize(fade(signal, sample_rate))
