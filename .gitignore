@@ -6,3 +6,5 @@ src/vocal_synthesis/pos_tagger/data/
 *.pyc
 src/__pycache__/*
 *.egg-info/
+# Cached trained letter to sound model, written by LetterToSound
+src/vocal_synthesis/letter_to_sound/data/

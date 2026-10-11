@@ -285,3 +285,34 @@ class TestDecode:
     def test_unknown_observation_raises(self):
         with pytest.raises(KeyError):
             trained().decode(["the", "zebra"])
+
+
+class TestSaveLoad:
+    def test_round_trip(self, tmp_path):
+        hmm = trained()
+        path = tmp_path / "model.npz"
+        hmm.save(path)
+        loaded = HiddenMarkovModel.load(path)
+        assert loaded.states == list(STATES)
+        assert loaded.observations == list(OBSERVATIONS)
+        np.testing.assert_array_equal(loaded.pi, hmm.pi)
+        np.testing.assert_array_equal(loaded.A, hmm.A)
+        np.testing.assert_array_equal(loaded.B, hmm.B)
+        assert loaded.decode(["the", "cat", "ran"]) == hmm.decode(["the", "cat", "ran"])
+
+    def test_creates_missing_directories(self, tmp_path):
+        path = tmp_path / "nested" / "dir" / "model.npz"
+        trained().save(path)
+        assert path.exists()
+
+    def test_untrained_model_raises(self, tmp_path):
+        with pytest.raises(ValueError):
+            HiddenMarkovModel(STATES, OBSERVATIONS).save(tmp_path / "model.npz")
+
+    def test_non_string_states_raise(self, tmp_path):
+        hmm = HiddenMarkovModel([0, 1], ["a", "b"])
+        hmm.pi = np.array([0.5, 0.5])
+        hmm.A = np.full((2, 2), 0.5)
+        hmm.B = np.full((2, 2), 0.5)
+        with pytest.raises(TypeError):
+            hmm.save(tmp_path / "model.npz")

@@ -4,8 +4,10 @@
 #   $Q = q_1, q_2, \dots, q_N$
 
 from itertools import pairwise
+from pathlib import Path
 
-from numpy import ndarray, zeros
+from numpy import array, ndarray, savez, zeros
+from numpy import load as load_npz
 
 
 class HiddenMarkovModel:
@@ -79,6 +81,34 @@ class HiddenMarkovModel:
 
         self.pi, self.A, self.B = pi, A, B
         return self
+
+    # Saves a trained model to a .npz file: pi, A, B, plus the state and observation lists, since their
+    # order defines the rows and columns of A and B. Missing parent directories are created.
+    # States and observations must be strings (true for both the POS tagger and letter to sound).
+    def save(self, path) -> None:
+        if self.pi is None or self.A is None or self.B is None:
+            raise ValueError("model must be trained before it can be saved")
+        # Stored as a string array, so anything else (e.g. int states) would silently come back as strings.
+        if not all(isinstance(x, str) for x in self.states + self.observations):
+            raise TypeError("only models with string states and observations can be saved")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        savez(
+            path,
+            pi=self.pi,
+            A=self.A,
+            B=self.B,
+            states=array(self.states, dtype=str),
+            observations=array(self.observations, dtype=str),
+        )
+
+    # Loads a model written by save(). States and observations are stored as plain strings, so no pickling is needed.
+    @classmethod
+    def load(cls, path) -> "HiddenMarkovModel":
+        with load_npz(path) as data:
+            hmm = cls(data["states"].tolist(), data["observations"].tolist())
+            hmm.pi, hmm.A, hmm.B = data["pi"], data["A"], data["B"]
+        return hmm
 
     # Viterbi's algorithm
     def decode(self, observations) -> tuple[list[int], float]:
