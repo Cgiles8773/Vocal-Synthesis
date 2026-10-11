@@ -1,3 +1,3 @@
-from .letter_to_sound import LetterToSound
+from .letter_to_arpabet import LetterToArpabet
 
-__all__ = ["LetterToSound"]
+__all__ = ["LetterToArpabet"]

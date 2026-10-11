@@ -1,4 +1,4 @@
-# Letter to Sound
+# Letter to ARPAbet
 ## About
 Code was written by [Collin Giles](https://github.com/Cgiles8773), with assistance, boilerplate, and some implementation via Claude Code.
 
@@ -6,11 +6,11 @@ The architecture of this model was planned with Claude/Claude Code: Chronologica
 
 Implemented entirely via Claude Code:
 - `split_entries()`, the train/test split
-- The letter window observations: `letter_windows()`, `unknown_token()`, `window_to_token()`, the window-based `build_observations()`, and the window changes to `to_labeled_sequences()`, `train_letter_to_sound()` and `predict_phonemes()`
+- The letter window observations: `letter_windows()`, `unknown_token()`, `window_to_token()`, the window-based `build_observations()`, and the window changes to `to_labeled_sequences()`, `train_letter_to_arpabet()` and `predict_phonemes()`
 - Phoneme error rate: `edit_table()`, `edit_distance()` and `phoneme_error_rate()`
 - The error breakdown: `edit_ops()`, `error_breakdown()`, `print_breakdown()`, and their helpers (`VOWELS`, `LENGTH_BUCKETS`, `phoneme_class()`, `length_bucket()`)
 - The `__main__` block
-- The next-steps note at the top of `let_to_sound_training.py`
+- The next-steps note at the top of `letter_to_arpabet_training.py`
 - This README (for the most part.)
 ## References
 [The CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) (CMUdict), used for both training and testing
@@ -24,15 +24,15 @@ I didn't use these next two, but Claude wanted to include them, which I thought 
 
 *Joint-Sequence Models for Grapheme-to-Phoneme Conversion* by Maximilian Bisani & Hermann Ney (2008), a stronger statistical approach and a good benchmark to compare against
 
-## What is letter to sound?
-Letter to sound (also called grapheme-to-phoneme, or G2P) converts a word's spelling into its pronunciation, written here in ARPAbet phonemes with stress markers removed:
+## What is letter to ARPAbet?
+Letter to ARPAbet converts a word's spelling into its pronunciation, written in ARPAbet phonemes with stress markers removed. The general task is usually called letter to sound, or grapheme-to-phoneme (G2P); this module is named for the specific output it produces:
 ```
 word:      knight
 phonemes:  [N, AY, T]
 ```
 
 ## Why does text to speech need one?
-CMUdict covers about 123,000 words, but real input will always contain words it doesn't have — names, brands, typos, new slang. Those words still have to be pronounced, so when the dictionary lookup comes up empty, the letter-to-sound model generates a pronunciation from the spelling instead.
+CMUdict covers about 123,000 words, but real input will always contain words it doesn't have — names, brands, typos, new slang. Those words still have to be pronounced, so when the dictionary lookup comes up empty, the letter to ARPAbet model generates a pronunciation from the spelling instead.
 
 ## How it works
 Pronunciation is framed as a [Hidden Markov Model](../hidden_markov_models/README.md) problem:
@@ -113,22 +113,22 @@ Current results on the full dictionary:
 ### Running it
 From the project root:
 ```
-python -m vocal_synthesis.letter_to_sound.let_to_sound_training
+python -m vocal_synthesis.letter_to_arpabet.letter_to_arpabet_training
 ```
 This trains on the full dictionary and prints the breakdown, which takes a few minutes. It must be run with `-m`, since the file uses relative imports.
 
 ## Functions
-### `train_letter_to_sound(entries, k=K, max_iters=10, floor=0.01)`
+### `train_letter_to_arpabet(entries, k=K, max_iters=10, floor=0.01)`
 Runs alignment, builds the window vocabulary, and returns a trained `HiddenMarkovModel`. `floor` is the pseudo-count added to every letter/state pair during alignment, so a state that loses every word in one iteration can still come back in the next.
 ```python
 from nltk.corpus import cmudict
-from vocal_synthesis.letter_to_sound.let_to_sound_training import (
-    load_entries, split_entries, train_letter_to_sound, predict_phonemes,
+from vocal_synthesis.letter_to_arpabet.letter_to_arpabet_training import (
+    load_entries, split_entries, train_letter_to_arpabet, predict_phonemes,
 )
 
 cmu = cmudict.dict()
 train_entries, test_entries = split_entries(load_entries(cmu))
-hmm = train_letter_to_sound(train_entries)
+hmm = train_letter_to_arpabet(train_entries)
 known_windows = set(hmm.observations)
 
 predict_phonemes(hmm, "knight", known_windows)  # ['N', 'AY', 'T']
@@ -156,7 +156,7 @@ Return word accuracy and phoneme error rate as floats.
 `error_breakdown` computes everything above in a single pass over the test set and returns it as a dict; `print_breakdown` formats it as a report.
 
 ## Next steps
-Roughly in order (also noted at the top of `let_to_sound_training.py`):
+Roughly in order (also noted at the top of `letter_to_arpabet_training.py`):
 
 1. **Wider windows with backoff** — try a 5-letter window, fall back to 3 letters, then `<UNK:x>`. Aims at vowels decided by letters two away (*hope* → `HH AA P` misses the silent *e*) and vowel teams (*ea*, *oa*, *ough*).
 2. **Tune `K` and `MIN_WINDOW_FREQ`** on a validation split carved out of the training data, not the test set. Alignment doesn't depend on either, so it only needs to run once for the whole sweep.

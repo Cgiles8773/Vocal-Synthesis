@@ -84,7 +84,7 @@ class HiddenMarkovModel:
 
     # Saves a trained model to a .npz file: pi, A, B, plus the state and observation lists, since their
     # order defines the rows and columns of A and B. Missing parent directories are created.
-    # States and observations must be strings (true for both the POS tagger and letter to sound).
+    # States and observations must be strings (true for both the POS tagger and letter to ARPAbet).
     def save(self, path) -> None:
         if self.pi is None or self.A is None or self.B is None:
             raise ValueError("model must be trained before it can be saved")

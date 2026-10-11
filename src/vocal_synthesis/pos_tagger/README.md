@@ -19,7 +19,7 @@ tags:  [PRP, VBP,  TO, VB,     DT, NN    ]
 (PRP = personal pronoun, VBP = verb, non-3rd person singular present, TO = "to", VB = verb, base form, DT = determiner, NN = noun, singular)
 
 ## Why does text to speech need one?
-Some words are spelled the same but pronounced differently depending on how they're used (heteronyms). In the example above, the verb *record* is pronounced re-CORD and the noun *record* is pronounced REC-ord. Text alone can't tell them apart, but the part of speech can — so the tagger runs before letter-to-sound conversion, and its tags are used to pick the right pronunciation out of CMUdict.
+Some words are spelled the same but pronounced differently depending on how they're used (heteronyms). In the example above, the verb *record* is pronounced re-CORD and the noun *record* is pronounced REC-ord. Text alone can't tell them apart, but the part of speech can — so the tagger runs before [letter to ARPAbet](../letter_to_arpabet/README.md) conversion, and its tags are used to pick the right pronunciation out of CMUdict.
 
 ## How it works
 Tagging is framed as a [Hidden Markov Model](../hidden_markov_models/README.md) problem:

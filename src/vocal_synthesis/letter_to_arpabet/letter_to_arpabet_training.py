@@ -4,7 +4,7 @@
 # Limitations: Stress markers are stripped, and only the first pronunciation is ever chosen.
 # At testing time, count the pronunciation correct if it matches ANY of the CMUdict entries (For words with more than one)
 
-# Structure of the letter to sound HMM
+# Structure of the letter to ARPAbet HMM
 # States (Q) = Arpabet
 # Observations (O) = Letter windows: each letter with its neighbors ("kni" for the "n" in "knight")
 
@@ -409,7 +409,7 @@ def to_labeled_sequences(alignments, known_windows: set) -> list:
 
 
 # 8. Full training pipeline
-def train_letter_to_sound(
+def train_letter_to_arpabet(
     entries,
     k: float = K,
     max_iters: int = 10,
@@ -437,7 +437,7 @@ def states_to_phonemes(states: list[str]) -> list:
     return result
 
 
-# Pronounces one word with a trained model. This is what letter_to_sound.py will call at runtime,
+# Pronounces one word with a trained model. This is what letter_to_arpabet.py will call at runtime,
 def predict_phonemes(hmm: HiddenMarkovModel, word: str, known_windows: set) -> list:
     if not word:
         return []
@@ -657,7 +657,7 @@ if __name__ == "__main__":
 
     cmu = cmudict.dict()
     train_entries, test_entries = split_entries(load_entries(cmu))
-    hmm = train_letter_to_sound(train_entries, verbose=True)
+    hmm = train_letter_to_arpabet(train_entries, verbose=True)
 
     print(
         f"pi: {hmm.pi.shape}, A: {hmm.A.shape}, B: {hmm.B.shape}, |Q|: {len(hmm.states)}, |O|: {len(hmm.observations)}"

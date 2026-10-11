@@ -4,7 +4,7 @@
 # cmudict.dict()[word], never hand-written ARPAbet. Heteronyms that cmudict
 # only knows one reading of (house, mouth, affect, ...) aren't mapped and just
 # use that single entry; words cmudict lacks entirely (pasty, rerelease) are
-# left for the letter-to-sound model.
+# left for the letter to ARPAbet model.
 
 HETERONYM = [
     "abstract",
