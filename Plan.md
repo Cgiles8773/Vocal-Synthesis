@@ -19,3 +19,6 @@ Words outside of CMUdict
    Had to create letter to sound HMM
 Alignment
    letters and phonemes don't line up one-to-one. This is a problem for my letter to sound HMM
+Letter to sound HMM
+   Once implemented, it had poor accuracy ~12% total words correct, and ~69% phoneme accuracy.
+   Fix: Train on letter windows instead of individual characters i.e. instead of k,n,i,g,h,t -> #kn, kni, nig, igh, ght, gh#
