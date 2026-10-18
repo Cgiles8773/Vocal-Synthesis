@@ -8,3 +8,4 @@ src/__pycache__/*
 *.egg-info/
 # Cached trained letter to ARPAbet model, written by LetterToArpabet
 src/vocal_synthesis/letter_to_arpabet/data/
+*.wav
