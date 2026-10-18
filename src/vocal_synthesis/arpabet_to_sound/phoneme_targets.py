@@ -13,9 +13,22 @@ STOPS = {"B", "D", "G", "K", "P", "T"}
 AFFRICATES = {"CH", "JH"}
 
 # (frequency_hz, bandwidth_hz) for F1, F2 and F3.
-# Frequencies are adult male averages from Hillenbrand et al. (1995). Bandwidths are typical values in the
-# range Klatt (1980) uses: F1 narrowest, widening with each formant.
-# TODO (milestone 2): fill in the other monophthongs from Hillenbrand's table.
+# F1 jaw (up = open), F2 tongue (up = forward), F3 drops for R and ER
+# Frequencies are adult male averages from Hillenbrand et al. (1995). Bandwidths are the same for every
+# vowel (B1 60, B2 90, B3 150), widening with each formant: vowel identity depends on where the formants
+# are, not how wide they are, so per-vowel bandwidths are a later refinement.
 VOWEL_FORMANTS: dict[str, list[tuple[float, float]]] = {
-    "AA": [(768, 90), (1333, 110), (2522, 170)],
+    #Arpabet: [F1: (frequency, bandwidth), ...]
+    # freq: Where that formants peak sits
+    # bandwidth: how wide the peak is
+    "AA": [(768, 60), (1333, 90), (2522, 150)], #balm, bot
+    "AE": [(588, 60), (1952, 90), (2601, 150)],  # bat
+    "AH": [(623, 60), (1200, 90), (2550, 150)],  # buck
+    "AO": [(652, 60), (997, 90), (2538, 150)],  # caught, story
+    "EH": [(580, 60), (1799, 90), (2605, 150)],  # bet
+    "ER": [(474, 60), (1379, 90), (1710, 150)],  # bird, forword
+    "IH": [(427, 60), (2034, 90), (2684, 150)],  # bit
+    "IY": [(342, 60), (2322, 90), (3000, 150)],  # beat
+    "UH": [(469, 60), (1122, 90), (2434, 150)],  # book
+    "UW": [(378, 60), (997, 90), (2343, 150)]    # boot
 }
