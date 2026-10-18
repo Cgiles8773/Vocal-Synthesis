@@ -14,6 +14,7 @@ import wave
 import numpy as np
 import pytest
 
+from vocal_synthesis.arpabet_to_sound.arpabet_to_sound import arpabet_to_sound
 from vocal_synthesis.arpabet_to_sound.audio import wav_bytes
 from vocal_synthesis.arpabet_to_sound.parameters import (
     DEFAULT_F0,
@@ -28,9 +29,22 @@ from vocal_synthesis.arpabet_to_sound.parameters import (
 )
 from vocal_synthesis.arpabet_to_sound.phoneme_targets import (
     DIPHTHONG_ENDPOINTS,
+    GLIDE_VOWELS,
     VOWEL_FORMANTS,
 )
-from vocal_synthesis.arpabet_to_sound.prosody import Segment
+from vocal_synthesis.arpabet_to_sound.prosody import (
+    DURATION_MS,
+    PAUSE_MS,
+    PRE_PAUSE_LENGTHENING,
+    QUESTION_END_F0,
+    SENTENCE_END_F0,
+    SENTENCE_START_F0,
+    Segment,
+    assign_durations,
+    assign_pitch,
+    assign_prosody,
+    split_sentences,
+)
 from vocal_synthesis.arpabet_to_sound.synthesizer import (
     SAMPLE_RATE,
     glottal_source,
@@ -140,13 +154,15 @@ def test_formant_targets():
     assert formant_targets("AA") == (VOWEL_FORMANTS["AA"], VOWEL_FORMANTS["AA"])
     for diphthong, (first, last) in DIPHTHONG_ENDPOINTS.items():
         assert formant_targets(diphthong) == (VOWEL_FORMANTS[first], VOWEL_FORMANTS[last])
+    assert formant_targets("Y") == (VOWEL_FORMANTS["IY"], VOWEL_FORMANTS["IY"])
     with pytest.raises(ValueError):
         formant_targets("ZZ")
 
 
-def test_diphthong_endpoints_are_known_vowels():
+def test_diphthong_endpoints_and_glide_vowels_are_known_vowels():
     for first, last in DIPHTHONG_ENDPOINTS.values():
         assert first in VOWEL_FORMANTS and last in VOWEL_FORMANTS
+    assert set(GLIDE_VOWELS.values()) <= set(VOWEL_FORMANTS)
 
 
 def test_formant_keyframes_worked_example():
@@ -255,6 +271,126 @@ def test_synthesize_tracks_follows_a_diphthong():
 def test_synthesize_tracks_handles_only_pauses_and_nothing():
     assert np.all(synthesize_tracks(build_tracks([Segment("", 300)])) == 0.0)
     assert len(synthesize_tracks(build_tracks([]))) == 0
+
+
+# --- prosody ---
+
+# What text_to_arpabet gives for "I owe you." (milestone 4's "done when" sentence).
+I_OWE_YOU = ["AY", "|", "OW", "|", "Y", "UW", "."]
+
+
+def pitch_at_middles(segments):
+    """The pitch target of each voiced segment, in order."""
+    return [f0 for s in segments for _, f0 in s.pitch_targets]
+
+
+def test_every_cmudict_phoneme_has_a_duration():
+    from vocal_synthesis.arpabet_to_sound import phoneme_targets as pt
+
+    groups = [pt.MONOPHTHONGS, pt.DIPHTHONGS, pt.NASALS, pt.LIQUIDS, pt.GLIDES, pt.FRICATIVES, pt.STOPS, pt.AFFRICATES]
+    every_phoneme = set().union(*groups)
+    assert len(every_phoneme) == 39
+    assert set(DURATION_MS) == every_phoneme
+
+
+def test_split_sentences_keeps_punctuation_with_its_sentence():
+    tokens = ["W", "AY", ",", "AY", ".", "Y", "UW", "?", "OW"]
+    assert split_sentences(tokens) == [["W", "AY", ",", "AY", "."], ["Y", "UW", "?"], ["OW"]]
+    assert split_sentences([]) == []
+
+
+def test_durations_turn_punctuation_into_pauses_and_drop_word_boundaries():
+    segments = assign_durations(["IH", "|", "IH", ",", "IH", "."])
+    assert [s.phoneme for s in segments] == ["IH", "IH", "", "IH", ""]
+    assert segments[2].duration_ms == PAUSE_MS[","]
+    assert segments[4].duration_ms == PAUSE_MS["."]
+
+
+def test_short_vowels_are_shorter_than_long_ones():
+    assert DURATION_MS["IH"] < DURATION_MS["IY"] < DURATION_MS["AY"]
+
+
+def test_last_vowel_before_each_pause_is_lengthened():
+    # Only the IH before "," and the IH at the end; the first IH is followed by another vowel.
+    segments = assign_durations(["IH", "IH", ",", "IH", "M"])
+    base = DURATION_MS["IH"]
+    assert [s.duration_ms for s in segments] == [
+        base, base * PRE_PAUSE_LENGTHENING, PAUSE_MS[","], base * PRE_PAUSE_LENGTHENING, DURATION_MS["M"]
+    ]
+
+
+def test_unknown_token_raises():
+    with pytest.raises(ValueError):
+        assign_durations(["ZZ"])
+
+
+def test_pitch_declines_across_a_statement():
+    segments = assign_prosody(I_OWE_YOU)
+    f0s = pitch_at_middles(segments)
+    assert f0s[0] == SENTENCE_START_F0 and f0s[-1] == SENTENCE_END_F0
+    assert all(a > b for a, b in zip(f0s, f0s[1:]))
+    assert segments[-1].pitch_targets == []  # the pause
+
+
+def test_question_falls_then_rises_at_the_end():
+    segments = assign_prosody(I_OWE_YOU[:-1] + ["?"])
+    uw = segments[-2]
+    assert [f0 for _, f0 in uw.pitch_targets] == [SENTENCE_END_F0, QUESTION_END_F0]
+
+
+def test_pitch_resets_for_each_sentence():
+    segments = assign_prosody(["AA", "IY", ".", "AA", "IY", "."])
+    assert pitch_at_middles(segments) == [SENTENCE_START_F0, SENTENCE_END_F0] * 2
+
+
+def test_commas_dont_reset_pitch():
+    f0s = pitch_at_middles(assign_prosody(["AA", ",", "IY", ",", "UW", "."]))
+    assert f0s == [SENTENCE_START_F0, (SENTENCE_START_F0 + SENTENCE_END_F0) / 2, SENTENCE_END_F0]
+
+
+def test_unvoiced_segments_get_no_pitch():
+    segments = [Segment("AA", 100), Segment("S", 100), Segment("IY", 100)]
+    assign_pitch(segments)
+    assert segments[1].pitch_targets == []
+    assert pitch_at_middles(segments) == [SENTENCE_START_F0, SENTENCE_END_F0]
+
+
+def test_single_vowel_sentence_glides_within_itself():
+    [oh, _] = assign_prosody(["OW", "."])
+    assert [f0 for _, f0 in oh.pitch_targets] == [SENTENCE_START_F0, SENTENCE_END_F0]
+    [oh, _] = assign_prosody(["OW", "?"])
+    assert [f0 for _, f0 in oh.pitch_targets] == [SENTENCE_START_F0, QUESTION_END_F0]
+
+
+def test_pitch_targets_stay_inside_their_segments():
+    for segment in assign_prosody(["W", "AY", ",", "AY", "|", "OW", "|", "Y", "UW", "?"]):
+        assert all(0 < t < segment.duration_ms for t, _ in segment.pitch_targets)
+
+
+def test_pauses_only_and_empty_input():
+    assert [s.pitch_targets for s in assign_prosody([".", "."])] == [[], []]
+    assert assign_prosody([]) == []
+
+
+# --- full pipeline ---
+
+
+def test_i_owe_you_end_to_end():
+    segments = assign_prosody(I_OWE_YOU)
+    samples = arpabet_to_sound(I_OWE_YOU)
+    assert len(samples) == segment_bounds(segments)[-1][1]
+    assert np.max(np.abs(samples)) == pytest.approx(0.9)
+
+
+def test_question_pitch_rises_in_the_audio_tracks():
+    tracks = build_tracks(assign_prosody(I_OWE_YOU[:-1] + ["?"]))
+    voiced = tracks.f0[tracks.voicing_amplitude > 0]
+    assert voiced[-1] > voiced[len(voiced) // 2]
+
+
+def test_pipeline_handles_empty_and_pause_only_input():
+    assert len(arpabet_to_sound([])) == 0
+    assert np.all(arpabet_to_sound(["."]) == 0.0)
 
 
 # --- audio ---

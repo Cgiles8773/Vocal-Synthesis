@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .phoneme_targets import DIPHTHONG_ENDPOINTS, VOWEL_FORMANTS
+from .phoneme_targets import DIPHTHONG_ENDPOINTS, GLIDE_VOWELS, VOWEL_FORMANTS
 from .prosody import Segment
 from .synthesizer import SAMPLE_RATE
 
@@ -14,7 +14,7 @@ from .synthesizer import SAMPLE_RATE
 TRANSITION_MS = 40
 # How long voicing takes to fade in or out around a pause. Short, but nonzero to avoid clicks.
 VOICING_RAMP_MS = 10
-# Pitch used when no segment has pitch targets (before prosody exists).
+# Pitch used when no segment has pitch targets (a hand-built segment list, or only pauses).
 DEFAULT_F0 = 120.0
 # Formants used when no segment has formant targets (only pauses). Unheard, since voicing is 0 throughout,
 # but the resonators still need valid values.
@@ -74,16 +74,17 @@ def formant_targets(
     """The (frequency, bandwidth) list a phoneme starts at and the one it ends at,
     or None for a pause.
 
-    Monophthongs start and end at the same targets. Diphthongs glide between two
-    vowels, so they need a table in phoneme_targets.py first, e.g.
-        DIPHTHONG_ENDPOINTS = {"AY": ("AA", "IY"), "AW": ("AA", "UW"), "OY": ("AO", "IY"),
-                               "EY": ("EH", "IY"), "OW": ("AH", "UW")}
-
+    Monophthongs start and end at the same targets, and so do the glides W and Y,
+    which borrow a vowel's (GLIDE_VOWELS). Diphthongs start at one vowel's targets
+    and end at another's (DIPHTHONG_ENDPOINTS).
     """
     if phoneme == "":
         return None
     if phoneme in VOWEL_FORMANTS:
         return (VOWEL_FORMANTS[phoneme], VOWEL_FORMANTS[phoneme])
+    if phoneme in GLIDE_VOWELS:
+        vowel = VOWEL_FORMANTS[GLIDE_VOWELS[phoneme]]
+        return (vowel, vowel)
     if phoneme in DIPHTHONG_ENDPOINTS:
         first, last = DIPHTHONG_ENDPOINTS[phoneme]
         return (VOWEL_FORMANTS[first], VOWEL_FORMANTS[last])
@@ -189,18 +190,6 @@ def build_tracks(
     This is where speech becomes intelligible: listeners recognize consonants
     mostly from how the formants move into and out of them, not from the steady
     parts.
-
-    Then, to hear it (synthesizer.py, a synthesize_tracks(tracks) function):
-        signal = glottal_source(tracks.f0, n_samples) * tracks.voicing_amplitude
-        for k in range(n_formants):
-            signal = resonator(signal, tracks.formant_frequencies[:, k],
-                               tracks.formant_bandwidths[:, k])
-        for frequency, bandwidth in FIXED_FORMANTS:
-            signal = resonator(signal, frequency, bandwidth)
-        return normalize(fade(signal))
-
-    Done when: [Segment("AA", 200), Segment("IY", 200)] sounds like one smooth
-    glide, and Segment("AY", 300) sounds like "eye".
     """
     if not segments:
         empty = np.zeros(0)

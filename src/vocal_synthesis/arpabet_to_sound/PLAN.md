@@ -91,13 +91,13 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
-| `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Stub |
-| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Monophthongs and diphthongs |
+| `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Done (duration table, pre-pause lengthening, declination) |
+| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Monophthongs, diphthongs, W/Y as quick vowels |
 | `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Done (vowels) |
 | `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade, per-sample formants |
 | `audio.py` | Write WAV files, play sound | float samples | file / speakers | Done |
-| `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Done (waits on prosody) |
-| `__main__.py` | Milestone 1 demo | command line | WAV + playback | Done |
+| `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Done |
+| `__main__.py` | Listening demo: a vowel, ARPAbet or text | command line | WAV + playback | Done |
 
 **Why split prosody from parameters?** Prosody decides *when* things happen and is all about language: stress, punctuation, questions. Parameters decide *what the vocal tract is doing* at each instant and are all about acoustics. Keeping them apart means you can debug one at a time.
 
@@ -137,7 +137,11 @@ python -m vocal_synthesis.arpabet_to_sound --duration 2 --no-play
 4. **Diphthongs** are glides between two vowels: AY ≈ AA→IY, AW ≈ AA→UW, OY ≈ AO→IY, EY ≈ EH→IY, OW ≈ AH→UW. Give each a start and end target.
 - **Done when:** a hand-written `[Segment("AA", 200), Segment("IY", 200)]` sounds like one smooth glide, and AY sounds like "eye".
 
-### Milestone 4: Prosody
+### Milestone 4: Prosody (implemented; confirm by ear)
+```
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AY | OW | Y UW ."
+python -m vocal_synthesis.arpabet_to_sound --text "I owe you?"
+```
 Implement `assign_prosody()`. Without it every phoneme lasts the same time at one pitch, which sounds deeply unnatural.
 - **Durations:** start with a table. Rough values: long vowels and diphthongs 150-200 ms, short vowels (IH, EH, AH, UH) 80-120 ms, most consonants 60-90 ms, stop closures 50-70 ms. Klatt's duration rules (in *From Text to Speech*, see References) adjust these by position: longer before a pause, shorter in long words.
 - **Pauses:** "," about 150-250 ms, "." "!" "?" about 400-600 ms. `|` gets no segment.

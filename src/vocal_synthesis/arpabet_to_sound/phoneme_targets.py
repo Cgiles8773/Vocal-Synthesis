@@ -42,3 +42,10 @@ DIPHTHONG_ENDPOINTS: dict[str, tuple[str, str]] = {
     "EY": ("EH", "IY"),  # bait
     "OW": ("AH", "UW"),  # boat
 }
+
+# W and Y are vowels said quickly on the way into the next one, so for now they borrow a vowel's targets
+# and get their speed from a short duration in prosody.py. Milestone 5 may give them their own.
+GLIDE_VOWELS: dict[str, str] = {
+    "W": "UW",  # we
+    "Y": "IY",  # you
+}
