@@ -8,6 +8,12 @@ import numpy as np
 
 from .synthesizer import SAMPLE_RATE
 
+# Silence added around sound before playing it. Audio devices often lose the first part of a sound while
+# they wake up, which clips the first phoneme, and some cut off the end. Only playback gets this padding,
+# so WAV files stay tight.
+PLAYBACK_LEAD_SECONDS = 0.2
+PLAYBACK_TAIL_SECONDS = 0.1
+
 
 def to_pcm16(samples: np.ndarray) -> bytes:
     """Floats in [-1, 1] -> 16 bit signed integers, the format WAV files store.
@@ -37,4 +43,9 @@ def play(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> None:
     platforms, `sounddevice.play(samples, sample_rate)` is the usual choice."""
     import winsound
 
-    winsound.PlaySound(wav_bytes(samples, sample_rate), winsound.SND_MEMORY)
+    padded = np.concatenate([
+        np.zeros(round(PLAYBACK_LEAD_SECONDS * sample_rate)),
+        samples,
+        np.zeros(round(PLAYBACK_TAIL_SECONDS * sample_rate)),
+    ])
+    winsound.PlaySound(wav_bytes(padded, sample_rate), winsound.SND_MEMORY)

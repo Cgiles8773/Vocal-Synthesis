@@ -15,7 +15,13 @@ import numpy as np
 import pytest
 
 from vocal_synthesis.arpabet_to_sound.arpabet_to_sound import arpabet_to_sound
-from vocal_synthesis.arpabet_to_sound.audio import wav_bytes
+from vocal_synthesis.arpabet_to_sound.audio import (
+    PLAYBACK_LEAD_SECONDS,
+    PLAYBACK_TAIL_SECONDS,
+    play,
+    wav_bytes,
+    write_wav,
+)
 from vocal_synthesis.arpabet_to_sound.parameters import (
     DEFAULT_F0,
     build_tracks,
@@ -403,3 +409,29 @@ def test_wav_round_trip():
         assert wav.getsampwidth() == 2
         assert wav.getframerate() == SAMPLE_RATE
         assert wav.getnframes() == len(samples)
+
+
+def read_wav_samples(data):
+    with wave.open(io.BytesIO(data), "rb") as wav:
+        return np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+
+
+def test_play_pads_with_silence(monkeypatch):
+    winsound = pytest.importorskip("winsound")
+    played = []
+    monkeypatch.setattr(winsound, "PlaySound", lambda data, flags: played.append(data))
+    samples = np.full(1600, 0.5)
+    play(samples)
+
+    frames = read_wav_samples(played[0])
+    lead = round(PLAYBACK_LEAD_SECONDS * SAMPLE_RATE)
+    tail = round(PLAYBACK_TAIL_SECONDS * SAMPLE_RATE)
+    assert len(frames) == lead + len(samples) + tail
+    assert np.all(frames[:lead] == 0) and np.all(frames[-tail:] == 0)
+    assert np.all(frames[lead:-tail] != 0)  # the sound itself is untouched
+
+
+def test_write_wav_is_not_padded(tmp_path):
+    samples = np.full(1600, 0.5)
+    write_wav(tmp_path / "out.wav", samples)
+    assert len(read_wav_samples((tmp_path / "out.wav").read_bytes())) == len(samples)
