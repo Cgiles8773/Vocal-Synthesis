@@ -55,6 +55,24 @@ def test_resonator_peaks_at_its_frequency(frequency):
     assert peak_frequency(response) == pytest.approx(frequency, abs=10)
 
 
+def test_resonator_constant_arrays_match_scalars():
+    source = glottal_source(120.0, SAMPLE_RATE // 4)
+    n = len(source)
+    scalar = resonator(source, 768, 60)
+    arrays = resonator(source, np.full(n, 768.0), np.full(n, 60.0))
+    np.testing.assert_allclose(arrays, scalar)
+
+
+def test_resonator_follows_a_frequency_glide():
+    # White noise has energy at every frequency, so the output's peak shows where the resonator is.
+    noise = np.random.default_rng(0).standard_normal(SAMPLE_RATE)
+    glide = np.linspace(800, 2000, SAMPLE_RATE)
+    out = resonator(noise, glide, bandwidth=50)
+    quarter = SAMPLE_RATE // 4
+    assert peak_frequency(out[:quarter]) == pytest.approx(950, abs=200)
+    assert peak_frequency(out[-quarter:]) == pytest.approx(1850, abs=200)
+
+
 def test_resonator_passes_dc_at_unity_gain():
     steady = resonator(np.ones(SAMPLE_RATE), 1000, 100)
     assert steady[-1] == pytest.approx(1.0)

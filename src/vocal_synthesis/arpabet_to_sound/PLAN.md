@@ -92,11 +92,11 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
 | `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Stub |
-| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | AA only |
-| `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Stub |
-| `synthesizer.py` | Source plus resonators | parameters | float samples | Constant vowels only |
+| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Monophthongs and diphthongs |
+| `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Done (vowels) |
+| `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade, per-sample formants |
 | `audio.py` | Write WAV files, play sound | float samples | file / speakers | Done |
-| `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Stub |
+| `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Done (waits on prosody) |
 | `__main__.py` | Milestone 1 demo | command line | WAV + playback | Done |
 
 **Why split prosody from parameters?** Prosody decides *when* things happen and is all about language: stress, punctuation, questions. Parameters decide *what the vocal tract is doing* at each instant and are all about acoustics. Keeping them apart means you can debug one at a time.
@@ -123,13 +123,13 @@ python -m vocal_synthesis.arpabet_to_sound --duration 2 --no-play
 - Remove the resonators entirely (return the source) to hear the raw buzz.
 - Change `open_quotient` to 0.4, then 0.8.
 
-### Milestone 2: All ten monophthongs
+### Milestone 2: All ten monophthongs (done)
 **Monophthongs** are vowels that hold one position: AA AE AH AO EH ER IH IY UH UW.
 - Fill in `VOWEL_FORMANTS` from Hillenbrand et al. (1995), Table V, adult male averages. ARPAbet to IPA (the symbols the paper uses): AA=ɑ, AE=æ, AH=ʌ, AO=ɔ, EH=ɛ, ER=ɝ, IH=ɪ, IY=i, UH=ʊ, UW=u.
 - Keep bandwidths around 60-90 (F1), 90-120 (F2), 150-200 (F3) to start.
 - **Done when:** someone listening can tell most of them apart. AH/AA/AO and IH/EH are naturally the hardest pairs. Some vowels also sound off because real vowels drift slightly; that's milestone 3's job.
 
-### Milestone 3: Moving formants (diphthongs and transitions)
+### Milestone 3: Moving formants (diphthongs and transitions) (done)
 **This is the most important milestone.** Real speech is never still: formants are always gliding from one phoneme's targets to the next. Listeners identify consonants mostly from those glides.
 1. Make `resonator()` accept per-sample `frequency` and `bandwidth` arrays (recompute `A`, `B`, `C` each sample).
 2. Implement `build_tracks()`: for each segment, hold its targets in the middle and linearly interpolate across each boundary (start with ~30-50 ms transitions).

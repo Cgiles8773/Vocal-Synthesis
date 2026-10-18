@@ -133,7 +133,7 @@ def main() -> None:
     while (text := read_input()) is not None:
         arpabet = text_to_arpabet(text)
         print(" ".join(arpabet))
-        # TODO: phoneme_to_sound: generate audio from arpabet (punctuation -> pauses)
+        # TODO: arpabet_to_sound: generate audio from arpabet (punctuation -> pauses)
         # TODO: play the audio
 
 

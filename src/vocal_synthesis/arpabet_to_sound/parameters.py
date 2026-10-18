@@ -5,7 +5,17 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .phoneme_targets import DIPHTHONG_ENDPOINTS, VOWEL_FORMANTS
 from .prosody import Segment
+from .synthesizer import SAMPLE_RATE
+
+# How long the formants take to glide from one phoneme's targets to the next. Half the transition sits on
+# each side of the boundary. Real transitions are roughly 30-60 ms; tune by ear.
+TRANSITION_MS = 40
+# How long voicing takes to fade in or out around a pause. Short, but nonzero to avoid clicks.
+VOICING_RAMP_MS = 10
+# Pitch used when no segment has pitch targets (before prosody exists).
+DEFAULT_F0 = 120.0
 
 
 @dataclass
@@ -22,12 +32,175 @@ class ParameterTracks:
     # TODO (milestone 6): noise_amplitude for fricatives and aspiration
 
 
-def build_tracks(segments: list[Segment]) -> ParameterTracks:
+# A keyframe pins a parameter to a value at one sample: (sample_position, values). Between keyframes, the
+# value is linearly interpolated, and before the first / after the last it holds steady. That one rule
+# covers everything this module needs:
+#   - hold a target:      two keyframes with the same values (start and end of a phoneme's steady part)
+#   - transition:         the gap between one phoneme's last keyframe and the next one's first
+#   - diphthong:          a phoneme whose first and last keyframes have different values
+#   - pause:              no formant keyframes at all, so formants glide straight across it (unheard,
+#                         since voicing is 0 there)
+Keyframe = tuple[float, list[float]]
+
+def flatten(formants: list[tuple[float, float]]) -> list[float]:
+    """[(F1, B1), (F2, B2), (F3, B3)] -> [F1, F2, F3, B1, B2, B3]."""
+    return [frequency for frequency, _ in formants] + [bandwidth for _, bandwidth in formants]
+
+def segment_bounds(
+    segments: list[Segment], sample_rate: int = SAMPLE_RATE
+) -> list[tuple[int, int]]:
+    bounds = []
+    start = 0
+    for seg in segments:
+        end = start + round(seg.duration_ms / 1000 * sample_rate)
+        bounds.append((start, end))
+        start = end
+    return bounds
+
+
+def formant_targets(
+    phoneme: str,
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
+    """The (frequency, bandwidth) list a phoneme starts at and the one it ends at,
+    or None for a pause.
+
+    Monophthongs start and end at the same targets. Diphthongs glide between two
+    vowels, so they need a table in phoneme_targets.py first, e.g.
+        DIPHTHONG_ENDPOINTS = {"AY": ("AA", "IY"), "AW": ("AA", "UW"), "OY": ("AO", "IY"),
+                               "EY": ("EH", "IY"), "OW": ("AH", "UW")}
+
+    """
+    if phoneme == "":
+        return None
+    if phoneme in VOWEL_FORMANTS:
+        return (VOWEL_FORMANTS[phoneme], VOWEL_FORMANTS[phoneme])
+    if phoneme in DIPHTHONG_ENDPOINTS:
+        first, last = DIPHTHONG_ENDPOINTS[phoneme]
+        return (VOWEL_FORMANTS[first], VOWEL_FORMANTS[last])
+    raise ValueError(f"No formant targets for {phoneme!r} yet")
+
+
+def formant_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[Keyframe]:
+    """Two keyframes per non-pause segment: its start targets just after the
+    transition into it, and its end targets just before the transition out.
+
+    Values are flattened [F1, F2, F3, B1, B2, B3] so frequencies and bandwidths
+    are interpolated together.
+
+    Worked example, AA (200 ms) then IY (200 ms) at 16 kHz, 40 ms transition:
+        AA spans samples 0-3200, IY spans 3200-6400, half = 320
+        keyframes: (320, AA) (2880, AA) (3520, IY) (6080, IY)
+        0-320 holds AA (before the first keyframe), 320-2880 holds AA,
+        2880-3520 glides AA -> IY across the boundary, 3520-6400 holds IY.
+    """
+    half = TRANSITION_MS / 2 / 1000 * sample_rate
+    keyframes = []
+    for segment, (start, end) in zip(segments, bounds):
+        targets = formant_targets(segment.phoneme)
+        if targets is None: continue
+        first, last = targets
+        inset = min(half, (end - start) / 2)
+        keyframes.append((start + inset, flatten(first)))
+        keyframes.append((end - inset, flatten(last)))
+    return keyframes
+
+
+def voicing_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """Voicing is 1 inside voiced segments and 0 inside pauses, ramping over
+    VOICING_RAMP_MS where they meet.
+
+    Two voiced segments in a row both give 1.0, so nothing changes between them;
+    only voiced/pause boundaries produce a ramp. (Milestone 6 adds unvoiced
+    consonants, which also get 0 here and a noise level instead.)
+    """
+    ramp = VOICING_RAMP_MS / 1000 * sample_rate
+    keyframes = []
+    for segment, (start, end) in zip(segments, bounds):
+        level = 0.0 if segment.phoneme == "" else 1.0
+        inset = min(ramp / 2, (end - start) / 2)
+        keyframes.append((start + inset, level))
+        keyframes.append((end - inset, level))
+    return keyframes
+
+
+def pitch_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """Each segment's pitch_targets moved from segment-relative milliseconds
+    to absolute samples.
+
+    Pauses and unvoiced segments have no targets, so pitch glides across them,
+    which is roughly what real pitch does.
+    """
+    keyframes = []
+    for segment, (start, _) in zip(segments, bounds):
+        for time_ms, f0 in segment.pitch_targets:
+            keyframes.append((start + time_ms / 1000 * sample_rate, f0))
+    if not keyframes:
+        keyframes = [(0, DEFAULT_F0)]
+    return keyframes
+
+
+def interpolate(keyframes: list[Keyframe], n_samples: int) -> np.ndarray:
+    """Keyframes -> one row per sample, shape (n_samples, n_values).
+
+    np.interp(x, xp, fp) does the work: given keyframe positions xp and values fp,
+    it returns the linearly interpolated value at every x, holding the first and
+    last values beyond the ends. It handles one value at a time, so call it once
+    per column.
+
+    The single-value keyframes from voicing_keyframes and pitch_keyframes can use
+    this too: wrap each value in a list, then take column 0 of the result.
+    """
+    positions = [sample for sample, _ in keyframes]
+    values = np.array([v for _, v in keyframes])
+    samples = np.arange(n_samples)
+    return np.column_stack([np.interp(samples, positions, values[:, k]) for k in range(values.shape[1])])
+
+
+def build_tracks(
+    segments: list[Segment], sample_rate: int = SAMPLE_RATE
+) -> ParameterTracks:
     """Look up each segment's targets, hold them through the middle of the
     segment, and interpolate between neighbors across each boundary.
 
-    TODO (milestone 3): this is where speech becomes intelligible. Listeners
-      recognize consonants mostly from how the formants move into and out of
-      them, not from the steady parts.
+    This is where speech becomes intelligible: listeners recognize consonants
+    mostly from how the formants move into and out of them, not from the steady
+    parts.
+
+    Then, to hear it (synthesizer.py, a synthesize_tracks(tracks) function):
+        signal = glottal_source(tracks.f0, n_samples) * tracks.voicing_amplitude
+        for k in range(n_formants):
+            signal = resonator(signal, tracks.formant_frequencies[:, k],
+                               tracks.formant_bandwidths[:, k])
+        for frequency, bandwidth in FIXED_FORMANTS:
+            signal = resonator(signal, frequency, bandwidth)
+        return normalize(fade(signal))
+
+    Done when: [Segment("AA", 200), Segment("IY", 200)] sounds like one smooth
+    glide, and Segment("AY", 300) sounds like "eye".
     """
-    raise NotImplementedError("Parameter tracks are milestone 3 in PLAN.md")
+    bounds = segment_bounds(segments=segments, sample_rate=sample_rate)
+    n_samples = bounds[-1][1]
+    formants = interpolate(formant_keyframes(segments=segments, bounds=bounds), n_samples=n_samples)
+    n = formants.shape[1] // 2
+
+    pitch = [(pos, [f0]) for pos, f0 in pitch_keyframes(segments, bounds, sample_rate)]
+    voicing = [(pos, [level]) for pos, level in voicing_keyframes(segments, bounds, sample_rate)]
+
+    return ParameterTracks(
+        f0=interpolate(pitch, n_samples)[:,0],
+        formant_frequencies=formants[:, :n],
+        formant_bandwidths=formants[:, n:],
+        voicing_amplitude=interpolate(voicing, n_samples)[:, 0]
+    )

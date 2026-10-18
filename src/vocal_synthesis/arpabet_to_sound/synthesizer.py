@@ -54,8 +54,8 @@ def glottal_source(
 
 def resonator(
     signal: np.ndarray,
-    frequency: float,
-    bandwidth: float,
+    frequency: float | np.ndarray,
+    bandwidth: float | np.ndarray,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
     """Klatt's (1980) second-order digital resonator: passes energy near
@@ -63,22 +63,35 @@ def resonator(
 
         y[n] = A*x[n] + B*y[n-1] + C*y[n-2]
 
-    TODO (milestone 3): take per-sample frequency/bandwidth arrays so formants
-      can move between phonemes. Only the coefficients change; the loop stays.
+    frequency and bandwidth can be single values or one value per sample, so a
+    formant can glide from one phoneme's target to the next. One call filters
+    one formant; synthesize_vowel loops over the formants.
     """
+    n_samples = len(signal)
+    frequency = np.broadcast_to(np.asarray(frequency, dtype=float), (n_samples,))
+    bandwidth = np.broadcast_to(np.asarray(bandwidth, dtype=float), (n_samples,))
+
+    # T converts Hz to per-sample units. Each sample, the ringing advances by the angle
+    # 2*pi*frequency*T and shrinks by r = exp(-pi*bandwidth*T).
     T = 1 / sample_rate
-    C = -np.exp(-2 * np.pi * bandwidth * T)
-    B = 2 * np.exp(-np.pi * bandwidth * T) * np.cos(2 * np.pi * frequency * T)
+    C = -np.exp(-2 * np.pi * bandwidth * T)  # -r^2: damping, set by bandwidth alone
+    B = (
+        2 * np.exp(-np.pi * bandwidth * T) * np.cos(2 * np.pi * frequency * T)
+    )  # 2r*cos: where it rings
     A = (
         1 - B - C
     )  # unity gain at 0 Hz, so chaining resonators doesn't blow up the level
 
-    out = np.empty(len(signal))
+    out = np.empty(n_samples)
+    # y1 and y2 carry straight through any change in frequency or bandwidth. Resetting them at a phoneme
+    # boundary would make a click.
     y1 = y2 = 0.0
-    # Each output depends on the previous two, so this can't be vectorized with numpy.
-    # scipy.signal.lfilter does the same thing in C if this ever gets too slow.
-    for n, x in enumerate(signal.tolist()):
-        y = A * x + B * y1 + C * y2
+    # Each output depends on the previous two, so this can't be vectorized with numpy; only the
+    # coefficients above can. Plain Python floats are much faster to index than numpy arrays here.
+    for n, (x, a, b, c) in enumerate(
+        zip(signal.tolist(), A.tolist(), B.tolist(), C.tolist())
+    ):
+        y = a * x + b * y1 + c * y2
         out[n] = y
         y2, y1 = y1, y
     return out
@@ -116,5 +129,16 @@ def synthesize_vowel(
 
     signal = glottal_source(f0, int(duration * sample_rate), sample_rate)
     for frequency, bandwidth in VOWEL_FORMANTS[phoneme] + FIXED_FORMANTS:
+        signal = resonator(signal, frequency, bandwidth, sample_rate)
+    return normalize(fade(signal, sample_rate))
+
+def synthesize_tracks(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """Synthesize from parameter tracks: like synthesize_vowel, but every control can change from sample to sample."""
+    n_samples = len(tracks.f0)
+    signal = glottal_source(tracks.f0, n_samples, sample_rate) * tracks.voicing_amplitude
+    for k in range(tracks.formant_frequencies.shape[1]):
+        signal = resonator(signal, tracks.formant_frequencies[:, k],
+                           tracks.formant_bandwidths[:, k], sample_rate)
+    for frequency, bandwidth in FIXED_FORMANTS:
         signal = resonator(signal, frequency, bandwidth, sample_rate)
     return normalize(fade(signal, sample_rate))

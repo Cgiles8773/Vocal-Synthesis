@@ -32,3 +32,13 @@ VOWEL_FORMANTS: dict[str, list[tuple[float, float]]] = {
     "UH": [(469, 60), (1122, 90), (2434, 150)],  # book
     "UW": [(378, 60), (997, 90), (2343, 150)]    # boot
 }
+
+# Each diphthong glides from one monophthong's targets to another's, e.g. AY ("eye") starts near AA
+# and ends near IY. Endpoints are approximations, since real diphthongs rarely reach the second vowel.
+DIPHTHONG_ENDPOINTS: dict[str, tuple[str, str]] = {
+    "AY": ("AA", "IY"),  # bite
+    "AW": ("AA", "UW"),  # bout
+    "OY": ("AO", "IY"),  # boy
+    "EY": ("EH", "IY"),  # bait
+    "OW": ("AH", "UW"),  # boat
+}
