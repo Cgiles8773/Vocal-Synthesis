@@ -110,7 +110,7 @@ def fade(signal: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
 def normalize(signal: np.ndarray, peak: float = 0.9) -> np.ndarray:
     """Scale so the loudest sample is `peak`. Samples outside [-1, 1] clip when
     converted to 16 bit audio, so this leaves some headroom."""
-    loudest = np.max(np.abs(signal))
+    loudest = np.max(np.abs(signal), initial=0.0)  # initial: an empty signal counts as silent
     return signal * (peak / loudest) if loudest > 0 else signal
 
 

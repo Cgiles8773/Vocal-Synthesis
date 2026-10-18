@@ -16,6 +16,9 @@ TRANSITION_MS = 40
 VOICING_RAMP_MS = 10
 # Pitch used when no segment has pitch targets (before prosody exists).
 DEFAULT_F0 = 120.0
+# Formants used when no segment has formant targets (only pauses). Unheard, since voicing is 0 throughout,
+# but the resonators still need valid values.
+NEUTRAL_VOWEL = "AH"
 
 
 @dataclass
@@ -49,10 +52,17 @@ def flatten(formants: list[tuple[float, float]]) -> list[float]:
 def segment_bounds(
     segments: list[Segment], sample_rate: int = SAMPLE_RATE
 ) -> list[tuple[int, int]]:
+    """(start_sample, end_sample) of each segment, back to back from 0.
+
+    Each end is rounded from the running total in milliseconds, not by adding up
+    separately rounded durations, so rounding errors can't build up over a sentence.
+    """
     bounds = []
     start = 0
+    elapsed_ms = 0.0
     for seg in segments:
-        end = start + round(seg.duration_ms / 1000 * sample_rate)
+        elapsed_ms += seg.duration_ms
+        end = round(elapsed_ms / 1000 * sample_rate)
         bounds.append((start, end))
         start = end
     return bounds
@@ -106,6 +116,8 @@ def formant_keyframes(
         inset = min(half, (end - start) / 2)
         keyframes.append((start + inset, flatten(first)))
         keyframes.append((end - inset, flatten(last)))
+    if not keyframes:
+        keyframes = [(0, flatten(VOWEL_FORMANTS[NEUTRAL_VOWEL]))]
     return keyframes
 
 
@@ -190,6 +202,9 @@ def build_tracks(
     Done when: [Segment("AA", 200), Segment("IY", 200)] sounds like one smooth
     glide, and Segment("AY", 300) sounds like "eye".
     """
+    if not segments:
+        empty = np.zeros(0)
+        return ParameterTracks(empty, np.zeros((0, 3)), np.zeros((0, 3)), empty)
     bounds = segment_bounds(segments=segments, sample_rate=sample_rate)
     n_samples = bounds[-1][1]
     formants = interpolate(formant_keyframes(segments=segments, bounds=bounds), n_samples=n_samples)
