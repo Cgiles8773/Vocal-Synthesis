@@ -25,3 +25,7 @@ Letter to sound HMM
 
 
    Make improvements to the tagger
+
+Arpabet_to_sound:
+   Depth of understanding/workflow 
+      Claude was neither helping me understand the code in plain terms, or letting me reason through the code myself - I was meat proxying. This took me a second to recognize that the main flaw in the workflow wasn't my knowledge gap, but the way I was using my tools. I asked claude to reassess how it was reporting changes and next steps, in order to have it align with my goals for arpabet to sound. (Not writing everything by hand, since sound formation isn't my concern, but rather the process from text to sound).
