@@ -1,19 +1,43 @@
-"""Parameter tracks (milestone 3): per-phoneme targets -> smooth,
-sample-by-sample values the synthesizer can follow."""
+"""Parameter tracks: per-phoneme targets -> smooth, sample-by-sample values
+the synthesizer can follow."""
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from .phoneme_targets import DIPHTHONG_ENDPOINTS, GLIDE_VOWELS, VOWEL_FORMANTS
+from .phoneme_targets import (
+    CONSONANT_FORMANTS,
+    DIPHTHONG_ENDPOINTS,
+    GLIDES,
+    LIQUIDS,
+    NASAL_ZERO_HZ,
+    NASALS,
+    VOWEL_FORMANTS,
+)
 from .prosody import Segment
-from .synthesizer import SAMPLE_RATE
+from .synthesizer import NASAL_POLE_HZ, SAMPLE_RATE
 
 # How long the formants take to glide from one phoneme's targets to the next. Half the transition sits on
 # each side of the boundary. Real transitions are roughly 30-60 ms; tune by ear.
 TRANSITION_MS = 40
+# Phonemes whose transitions are slower than TRANSITION_MS. The tongue moves into and out of R slowly, so
+# its low F3 spreads into the neighboring vowels ("r-coloring"); much of what's heard as R is in those
+# vowels. With the default 40 ms, R's low F3 lasted only 30 ms and R sounded like L.
+SLOW_TRANSITIONS_MS = {"R": 100}
 # How long voicing takes to fade in or out around a pause. Short, but nonzero to avoid clicks.
 VOICING_RAMP_MS = 10
+# Voicing level of the vowel-like consonants, relative to vowels (1.0). The mouth is closed or narrowed for
+# these, so less sound gets out: a nasal murmur is roughly 10 dB quieter than the vowels around it, and
+# that dip is part of how listeners hear the closure. Measured levels vs AA: nasals about -11 dB, liquids
+# about -6 dB, glides -4 dB (W) and -2 dB (Y). Tune by ear.
+CONSONANT_VOICING = {
+    **{phoneme: 0.35 for phoneme in NASALS},
+    **{phoneme: 0.6 for phoneme in LIQUIDS},
+    **{phoneme: 0.6 for phoneme in GLIDES},
+}
+# How long the nasal zero takes to move at the edges of M, N and NG. The soft palate moves quickly, and the
+# abrupt change in sound is part of what makes a nasal recognizable.
+NASAL_RAMP_MS = 20
 # Pitch used when no segment has pitch targets (a hand-built segment list, or only pauses).
 DEFAULT_F0 = 120.0
 # Formants used when no segment has formant targets (only pauses). Unheard, since voicing is 0 throughout,
@@ -32,6 +56,7 @@ class ParameterTracks:
     formant_frequencies: np.ndarray
     formant_bandwidths: np.ndarray
     voicing_amplitude: np.ndarray  # how much glottal source to use (0 for silence)
+    nasal_zero_frequency: np.ndarray  # NASAL_POLE_HZ (no effect) except during nasals
     # TODO (milestone 6): noise_amplitude for fricatives and aspiration
 
 
@@ -74,17 +99,16 @@ def formant_targets(
     """The (frequency, bandwidth) list a phoneme starts at and the one it ends at,
     or None for a pause.
 
-    Monophthongs start and end at the same targets, and so do the glides W and Y,
-    which borrow a vowel's (GLIDE_VOWELS). Diphthongs start at one vowel's targets
-    and end at another's (DIPHTHONG_ENDPOINTS).
+    Monophthongs and the vowel-like consonants (CONSONANT_FORMANTS: W Y L R M N
+    NG) start and end at the same targets. Diphthongs start at one vowel's
+    targets and end at another's (DIPHTHONG_ENDPOINTS).
     """
     if phoneme == "":
         return None
     if phoneme in VOWEL_FORMANTS:
         return (VOWEL_FORMANTS[phoneme], VOWEL_FORMANTS[phoneme])
-    if phoneme in GLIDE_VOWELS:
-        vowel = VOWEL_FORMANTS[GLIDE_VOWELS[phoneme]]
-        return (vowel, vowel)
+    if phoneme in CONSONANT_FORMANTS:
+        return (CONSONANT_FORMANTS[phoneme], CONSONANT_FORMANTS[phoneme])
     if phoneme in DIPHTHONG_ENDPOINTS:
         first, last = DIPHTHONG_ENDPOINTS[phoneme]
         return (VOWEL_FORMANTS[first], VOWEL_FORMANTS[last])
@@ -102,23 +126,59 @@ def formant_keyframes(
     Values are flattened [F1, F2, F3, B1, B2, B3] so frequencies and bandwidths
     are interpolated together.
 
+    A boundary's transition is TRANSITION_MS, or longer if either neighbor is in
+    SLOW_TRANSITIONS_MS. Half of it sits on each side, but never more than half
+    of a segment, so a short segment's keyframes meet in its middle instead of
+    overlapping.
+
     Worked example, AA (200 ms) then IY (200 ms) at 16 kHz, 40 ms transition:
         AA spans samples 0-3200, IY spans 3200-6400, half = 320
         keyframes: (320, AA) (2880, AA) (3520, IY) (6080, IY)
         0-320 holds AA (before the first keyframe), 320-2880 holds AA,
         2880-3520 glides AA -> IY across the boundary, 3520-6400 holds IY.
     """
-    half = TRANSITION_MS / 2 / 1000 * sample_rate
+    def half_transition(a, b):
+        """Half the transition between phonemes a and b, in samples (None: no neighbor)."""
+        ms = max(SLOW_TRANSITIONS_MS.get(p, TRANSITION_MS) for p in (a, b) if p is not None)
+        return ms / 2 / 1000 * sample_rate
+
+    phonemes = [segment.phoneme for segment in segments]
     keyframes = []
-    for segment, (start, end) in zip(segments, bounds):
-        targets = formant_targets(segment.phoneme)
+    for i, (phoneme, (start, end)) in enumerate(zip(phonemes, bounds)):
+        targets = formant_targets(phoneme)
         if targets is None: continue
         first, last = targets
-        inset = min(half, (end - start) / 2)
-        keyframes.append((start + inset, flatten(first)))
-        keyframes.append((end - inset, flatten(last)))
+        previous = phonemes[i - 1] if i > 0 else None
+        following = phonemes[i + 1] if i + 1 < len(phonemes) else None
+        start_inset = min(half_transition(previous, phoneme), (end - start) / 2)
+        end_inset = min(half_transition(phoneme, following), (end - start) / 2)
+        keyframes.append((start + start_inset, flatten(first)))
+        keyframes.append((end - end_inset, flatten(last)))
     if not keyframes:
         keyframes = [(0, flatten(VOWEL_FORMANTS[NEUTRAL_VOWEL]))]
+    return keyframes
+
+
+def level_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    level_of,
+    ramp_ms: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """A value that's constant within each segment (level_of(phoneme)) and
+    ramps over ramp_ms where it changes.
+
+    Neighbors with the same level give the same value, so nothing changes
+    between them; only a change of level produces a ramp.
+    """
+    ramp = ramp_ms / 1000 * sample_rate
+    keyframes = []
+    for segment, (start, end) in zip(segments, bounds):
+        level = level_of(segment.phoneme)
+        inset = min(ramp / 2, (end - start) / 2)
+        keyframes.append((start + inset, level))
+        keyframes.append((end - inset, level))
     return keyframes
 
 
@@ -127,21 +187,34 @@ def voicing_keyframes(
     bounds: list[tuple[int, int]],
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
-    """Voicing is 1 inside voiced segments and 0 inside pauses, ramping over
-    VOICING_RAMP_MS where they meet.
-
-    Two voiced segments in a row both give 1.0, so nothing changes between them;
-    only voiced/pause boundaries produce a ramp. (Milestone 6 adds unvoiced
-    consonants, which also get 0 here and a noise level instead.)
+    """Voicing is 0 inside pauses, CONSONANT_VOICING inside nasals, liquids and
+    glides, and 1 inside vowels, ramping over VOICING_RAMP_MS where it changes.
+    (Milestone 6 adds unvoiced consonants, which also get 0 here and a noise
+    level instead.)
     """
-    ramp = VOICING_RAMP_MS / 1000 * sample_rate
-    keyframes = []
-    for segment, (start, end) in zip(segments, bounds):
-        level = 0.0 if segment.phoneme == "" else 1.0
-        inset = min(ramp / 2, (end - start) / 2)
-        keyframes.append((start + inset, level))
-        keyframes.append((end - inset, level))
-    return keyframes
+
+    def level_of(phoneme):
+        if phoneme == "":
+            return 0.0
+        return CONSONANT_VOICING.get(phoneme, 1.0)
+
+    return level_keyframes(segments, bounds, level_of, VOICING_RAMP_MS, sample_rate)
+
+
+def nasal_zero_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """The nasal zero sits on the nasal pole (cancelling it) except during M, N
+    and NG, when it moves up to NASAL_ZERO_HZ, ramping over NASAL_RAMP_MS."""
+    return level_keyframes(
+        segments,
+        bounds,
+        lambda p: NASAL_ZERO_HZ if p in NASALS else NASAL_POLE_HZ,
+        NASAL_RAMP_MS,
+        sample_rate,
+    )
 
 
 def pitch_keyframes(
@@ -193,7 +266,7 @@ def build_tracks(
     """
     if not segments:
         empty = np.zeros(0)
-        return ParameterTracks(empty, np.zeros((0, 3)), np.zeros((0, 3)), empty)
+        return ParameterTracks(empty, np.zeros((0, 3)), np.zeros((0, 3)), empty, empty)
     bounds = segment_bounds(segments=segments, sample_rate=sample_rate)
     n_samples = bounds[-1][1]
     formants = interpolate(formant_keyframes(segments=segments, bounds=bounds), n_samples=n_samples)
@@ -201,10 +274,12 @@ def build_tracks(
 
     pitch = [(pos, [f0]) for pos, f0 in pitch_keyframes(segments, bounds, sample_rate)]
     voicing = [(pos, [level]) for pos, level in voicing_keyframes(segments, bounds, sample_rate)]
+    nasal_zero = [(pos, [hz]) for pos, hz in nasal_zero_keyframes(segments, bounds, sample_rate)]
 
     return ParameterTracks(
         f0=interpolate(pitch, n_samples)[:,0],
         formant_frequencies=formants[:, :n],
         formant_bandwidths=formants[:, n:],
-        voicing_amplitude=interpolate(voicing, n_samples)[:, 0]
+        voicing_amplitude=interpolate(voicing, n_samples)[:, 0],
+        nasal_zero_frequency=interpolate(nasal_zero, n_samples)[:, 0],
     )

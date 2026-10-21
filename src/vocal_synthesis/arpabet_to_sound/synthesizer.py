@@ -14,6 +14,11 @@ SAMPLE_RATE = 16_000
 # high frequency "brightness" a voice has. Klatt's (1980) defaults for a male voice.
 FIXED_FORMANTS = [(3300, 250), (3750, 200)]
 
+# Klatt's (1980) nasal pole-zero pair. The nasal pole (a resonance) stays here; the nasal zero sits on it,
+# cancelling it exactly, except during nasals, when it moves up (NASAL_ZERO_HZ in phoneme_targets.py).
+NASAL_POLE_HZ = 270
+NASAL_BANDWIDTH = 100
+
 # Fade in/out length. Starting or stopping a waveform abruptly makes an audible click.
 FADE_SECONDS = 0.01
 
@@ -97,6 +102,39 @@ def resonator(
     return out
 
 
+def antiresonator(
+    signal: np.ndarray,
+    frequency: float | np.ndarray,
+    bandwidth: float | np.ndarray,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Klatt's (1980) antiresonator: the opposite of resonator(). It makes a dip
+    in the spectrum at `frequency`, the way the nasal cavity soaks up energy
+    when the soft palate lowers during M, N and NG.
+
+    It undoes a resonator with the same frequency and bandwidth exactly: solving
+    the resonator equation y = A*x + B*y1 + C*y2 for x gives
+
+        y[n] = (x[n] - B*x[n-1] - C*x[n-2]) / A
+
+    Each output depends only on inputs, never on earlier outputs, so unlike the
+    resonator this can be computed for every sample at once.
+    """
+    n_samples = len(signal)
+    frequency = np.broadcast_to(np.asarray(frequency, dtype=float), (n_samples,))
+    bandwidth = np.broadcast_to(np.asarray(bandwidth, dtype=float), (n_samples,))
+
+    # The same coefficients as resonator().
+    T = 1 / sample_rate
+    C = -np.exp(-2 * np.pi * bandwidth * T)
+    B = 2 * np.exp(-np.pi * bandwidth * T) * np.cos(2 * np.pi * frequency * T)
+    A = 1 - B - C
+
+    x1 = np.concatenate([[0.0], signal[:-1]])  # x[n-1]
+    x2 = np.concatenate([[0.0, 0.0], signal[:-2]])[:n_samples]  # x[n-2]
+    return (signal - B * x1 - C * x2) / A
+
+
 def fade(signal: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     """Ramp the first and last FADE_SECONDS in and out to avoid clicks."""
     n = min(int(FADE_SECONDS * sample_rate), len(signal) // 2)
@@ -136,6 +174,9 @@ def synthesize_tracks(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     """Synthesize from parameter tracks: like synthesize_vowel, but every control can change from sample to sample."""
     n_samples = len(tracks.f0)
     signal = glottal_source(tracks.f0, n_samples, sample_rate) * tracks.voicing_amplitude
+    # The nasal pole-zero pair: no effect except during nasals, when the zero moves away from the pole.
+    signal = resonator(signal, NASAL_POLE_HZ, NASAL_BANDWIDTH, sample_rate)
+    signal = antiresonator(signal, tracks.nasal_zero_frequency, NASAL_BANDWIDTH, sample_rate)
     for k in range(tracks.formant_frequencies.shape[1]):
         signal = resonator(signal, tracks.formant_frequencies[:, k],
                            tracks.formant_bandwidths[:, k], sample_rate)

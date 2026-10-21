@@ -92,9 +92,9 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
 | `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Done (duration table, pre-pause lengthening, declination) |
-| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Monophthongs, diphthongs, W/Y as quick vowels |
+| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Vowels, diphthongs, nasals, liquids, glides |
 | `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Done (vowels) |
-| `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade, per-sample formants |
+| `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade with nasal pole-zero pair |
 | `audio.py` | Write WAV files, play sound | float samples | file / speakers | Done |
 | `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Done |
 | `__main__.py` | Listening demo: a vowel, ARPAbet or text | command line | WAV + playback | Done |
@@ -148,7 +148,12 @@ Implement `assign_prosody()`. Without it every phoneme lasts the same time at on
 - **Pitch:** start near 130 Hz and drift down to ~100 Hz over a sentence (declination). Raise the end of questions.
 - **Done when:** "I owe you." built from vowels and glides sounds like a sentence, not a list.
 
-### Milestone 5: Nasals, liquids and glides (M N NG L R W Y)
+### Milestone 5: Nasals, liquids and glides (M N NG L R W Y) (implemented; confirm by ear)
+```
+python -m vocal_synthesis.arpabet_to_sound --text "Will you marry me?"
+python -m vocal_synthesis.arpabet_to_sound --text "We are all well."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AA M AA . AA N AA . AA NG AA ."
+```
 These are voiced and vowel-like, so they reuse everything so far.
 - **W, Y** are just fast vowel glides (W ≈ a quick UW, Y ≈ a quick IY).
 - **L, R** have their own formant targets. R's defining feature is a very low F3 (about 1600 Hz).

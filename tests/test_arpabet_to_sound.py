@@ -23,19 +23,22 @@ from vocal_synthesis.arpabet_to_sound.audio import (
     write_wav,
 )
 from vocal_synthesis.arpabet_to_sound.parameters import (
+    CONSONANT_VOICING,
     DEFAULT_F0,
     build_tracks,
     flatten,
     formant_keyframes,
     formant_targets,
     interpolate,
+    nasal_zero_keyframes,
     pitch_keyframes,
     segment_bounds,
     voicing_keyframes,
 )
 from vocal_synthesis.arpabet_to_sound.phoneme_targets import (
+    CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
-    GLIDE_VOWELS,
+    NASAL_ZERO_HZ,
     VOWEL_FORMANTS,
 )
 from vocal_synthesis.arpabet_to_sound.prosody import (
@@ -52,7 +55,9 @@ from vocal_synthesis.arpabet_to_sound.prosody import (
     split_sentences,
 )
 from vocal_synthesis.arpabet_to_sound.synthesizer import (
+    NASAL_POLE_HZ,
     SAMPLE_RATE,
+    antiresonator,
     glottal_source,
     resonator,
     synthesize_tracks,
@@ -109,6 +114,29 @@ def test_resonator_follows_a_frequency_glide():
     assert peak_frequency(out[-quarter:]) == pytest.approx(1850, abs=200)
 
 
+def test_antiresonator_undoes_a_resonator():
+    # How the nasal pole and zero cancel outside nasals.
+    source = glottal_source(120.0, SAMPLE_RATE // 4)
+    restored = antiresonator(resonator(source, 270, 100), 270, 100)
+    np.testing.assert_allclose(restored, source, atol=1e-9)
+
+
+def test_antiresonator_undoes_a_gliding_resonator():
+    source = glottal_source(120.0, SAMPLE_RATE // 4)
+    glide = np.linspace(270, 450, len(source))
+    restored = antiresonator(resonator(source, glide, 100), glide, 100)
+    np.testing.assert_allclose(restored, source, atol=1e-9)
+
+
+def test_antiresonator_dips_at_its_frequency():
+    noise = np.random.default_rng(0).standard_normal(SAMPLE_RATE)
+    out = antiresonator(noise, 1000, 50)
+    spectrum = np.abs(np.fft.rfft(out))
+    frequencies = np.fft.rfftfreq(len(out), 1 / SAMPLE_RATE)
+    band = (frequencies > 300) & (frequencies < 3000)
+    assert frequencies[band][np.argmin(spectrum[band])] == pytest.approx(1000, abs=50)
+
+
 def test_resonator_passes_dc_at_unity_gain():
     steady = resonator(np.ones(SAMPLE_RATE), 1000, 100)
     assert steady[-1] == pytest.approx(1.0)
@@ -160,15 +188,36 @@ def test_formant_targets():
     assert formant_targets("AA") == (VOWEL_FORMANTS["AA"], VOWEL_FORMANTS["AA"])
     for diphthong, (first, last) in DIPHTHONG_ENDPOINTS.items():
         assert formant_targets(diphthong) == (VOWEL_FORMANTS[first], VOWEL_FORMANTS[last])
-    assert formant_targets("Y") == (VOWEL_FORMANTS["IY"], VOWEL_FORMANTS["IY"])
+    assert formant_targets("Y") == (CONSONANT_FORMANTS["Y"], CONSONANT_FORMANTS["Y"])
     with pytest.raises(ValueError):
         formant_targets("ZZ")
 
 
-def test_diphthong_endpoints_and_glide_vowels_are_known_vowels():
+def test_diphthong_endpoints_are_known_vowels():
     for first, last in DIPHTHONG_ENDPOINTS.values():
         assert first in VOWEL_FORMANTS and last in VOWEL_FORMANTS
-    assert set(GLIDE_VOWELS.values()) <= set(VOWEL_FORMANTS)
+
+
+@pytest.mark.parametrize("phoneme", sorted({**VOWEL_FORMANTS, **CONSONANT_FORMANTS}))
+def test_targets_are_sane(phoneme):
+    # Catches typos in the tables: formants in order, below Nyquist, and bandwidths wide enough to keep the
+    # resonators stable (PLAN.md, common pitfalls).
+    targets = {**VOWEL_FORMANTS, **CONSONANT_FORMANTS}[phoneme]
+    frequencies = [f for f, _ in targets]
+    assert len(targets) == 3
+    assert frequencies == sorted(frequencies) and frequencies[-1] < SAMPLE_RATE / 2
+    assert all(b >= 40 for _, b in targets)
+
+
+def test_milestone_5_consonants_have_targets():
+    assert set(CONSONANT_FORMANTS) == {"W", "Y", "L", "R", "M", "N", "NG"}
+
+
+def test_consonant_targets_have_their_defining_features():
+    f3 = {p: t[2][0] for p, t in CONSONANT_FORMANTS.items()}
+    assert f3["R"] == min(f3.values()) and f3["R"] < 1600  # R's low F3
+    f2 = {p: CONSONANT_FORMANTS[p][1][0] for p in ["M", "N", "NG"]}
+    assert f2["M"] < f2["N"] < f2["NG"]  # lips, tongue tip, tongue back
 
 
 def test_formant_keyframes_worked_example():
@@ -191,10 +240,42 @@ def test_formant_keyframes_stay_inside_short_segments():
     assert positions == [ms(10), ms(10)]
 
 
+def test_r_colors_its_neighbors_but_l_does_not():
+    # R's slow transition spreads its low F3 into the vowels around it; that's much of what makes it R.
+    aa_f3 = VOWEL_FORMANTS["AA"][2][0]
+    for consonant, colored in [("R", True), ("L", False)]:
+        segments = [Segment("AA", 200), Segment(consonant, 70), Segment("AA", 200)]
+        f3 = build_tracks(segments).formant_frequencies[:, 2]
+        before, after = f3[ms(200 - 30)], f3[ms(270 + 30)]
+        assert (before < aa_f3 - 150 and after < aa_f3 - 150) == colored
+    f3 = build_tracks([Segment("AA", 200), Segment("R", 70), Segment("AA", 200)]).formant_frequencies[:, 2]
+    assert f3.min() == CONSONANT_FORMANTS["R"][2][0]  # still reaches its target, even though it's short
+
+
+def test_keyframes_never_overlap():
+    # Slow transitions next to short segments must not push keyframes past each other.
+    segments = assign_prosody("W IH L | Y UW | M EH R IY | Y R IY | R ?".split())
+    positions = [p for p, _ in formant_keyframes(segments, segment_bounds(segments))]
+    assert positions == sorted(positions)
+
+
 def test_voicing_keyframes_are_zero_in_pauses_and_one_elsewhere():
     segments = [Segment("AA", 100), Segment("", 100)]
     levels = [level for _, level in voicing_keyframes(segments, segment_bounds(segments))]
     assert levels == [1.0, 1.0, 0.0, 0.0]
+
+
+def test_voicing_is_quieter_for_vowel_like_consonants():
+    segments = [Segment("AA", 100), Segment("M", 100), Segment("L", 100), Segment("", 100)]
+    levels = [level for _, level in voicing_keyframes(segments, segment_bounds(segments))][::2]
+    assert levels == [1.0, CONSONANT_VOICING["M"], CONSONANT_VOICING["L"], 0.0]
+    assert CONSONANT_VOICING["M"] < CONSONANT_VOICING["L"] < 1.0
+
+
+def test_nasal_zero_moves_only_during_nasals():
+    segments = [Segment("AA", 100), Segment("M", 100), Segment("L", 100), Segment("NG", 100)]
+    levels = [hz for _, hz in nasal_zero_keyframes(segments, segment_bounds(segments))][::2]
+    assert levels == [NASAL_POLE_HZ, NASAL_ZERO_HZ, NASAL_POLE_HZ, NASAL_ZERO_HZ]
 
 
 def test_pitch_keyframes_convert_ms_to_absolute_samples():
@@ -244,6 +325,13 @@ def test_build_tracks_silences_pauses():
     assert np.all(tracks.f0 == DEFAULT_F0)
 
 
+def test_build_tracks_nasal_zero_track():
+    tracks = build_tracks([Segment("AA", 200), Segment("N", 100), Segment("AA", 200)])
+    assert tracks.nasal_zero_frequency.shape == tracks.f0.shape
+    assert tracks.nasal_zero_frequency[ms(100)] == NASAL_POLE_HZ
+    assert tracks.nasal_zero_frequency[ms(250)] == NASAL_ZERO_HZ
+
+
 def test_build_tracks_handles_only_pauses_and_nothing():
     tracks = build_tracks([Segment("", 300)])
     assert np.all(tracks.voicing_amplitude == 0.0)
@@ -272,6 +360,30 @@ def test_synthesize_tracks_follows_a_diphthong():
     samples = synthesize_tracks(build_tracks([Segment("AY", 400)]))
     assert peak_frequency(samples[ms(20) : ms(120)]) == pytest.approx(AA_F[0], abs=130)
     assert peak_frequency(samples[ms(280) : ms(380)]) == pytest.approx(IY_F[0], abs=130)
+
+
+def level_db(samples, start_ms, end_ms):
+    return 20 * np.log10(np.sqrt(np.mean(samples[ms(start_ms) : ms(end_ms)] ** 2)))
+
+
+@pytest.mark.parametrize("consonant", ["M", "N", "NG"])
+def test_nasal_murmur_is_much_quieter_than_vowels(consonant):
+    samples = synthesize_tracks(build_tracks([Segment("AA", 200), Segment(consonant, 200), Segment("AA", 200)]))
+    assert level_db(samples, 250, 350) < level_db(samples, 50, 150) - 8
+
+
+def test_nasals_change_the_spectrum_not_just_the_level():
+    # Same formants and voicing; only the nasal zero differs. The zero takes energy out around 450 Hz.
+    def spectrum_of(nasal_zero_hz):
+        tracks = build_tracks([Segment("M", 300)])
+        tracks.nasal_zero_frequency[:] = nasal_zero_hz
+        samples = synthesize_tracks(tracks)[ms(50) : ms(250)]
+        return np.abs(np.fft.rfft(samples)), np.fft.rfftfreq(len(samples), 1 / SAMPLE_RATE)
+
+    plain, frequencies = spectrum_of(NASAL_POLE_HZ)
+    nasal, _ = spectrum_of(NASAL_ZERO_HZ)
+    near_zero = (frequencies > 400) & (frequencies < 500)
+    assert nasal[near_zero].sum() / nasal.sum() < plain[near_zero].sum() / plain.sum()
 
 
 def test_synthesize_tracks_handles_only_pauses_and_nothing():
@@ -392,6 +504,13 @@ def test_question_pitch_rises_in_the_audio_tracks():
     tracks = build_tracks(assign_prosody(I_OWE_YOU[:-1] + ["?"]))
     voiced = tracks.f0[tracks.voicing_amplitude > 0]
     assert voiced[-1] > voiced[len(voiced) // 2]
+
+
+def test_milestone_5_sentences_end_to_end():
+    # text_to_arpabet output for "Will you marry me?" and "We are all well."
+    for arpabet in ["W IH L | Y UW | M EH R IY | M IY ?", "W IY | AA R | AO L | W EH L ."]:
+        samples = arpabet_to_sound(arpabet.split())
+        assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
 
 
 def test_pipeline_handles_empty_and_pause_only_input():

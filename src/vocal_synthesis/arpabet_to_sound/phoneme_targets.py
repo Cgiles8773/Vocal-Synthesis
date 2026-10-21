@@ -43,9 +43,24 @@ DIPHTHONG_ENDPOINTS: dict[str, tuple[str, str]] = {
     "OW": ("AH", "UW"),  # boat
 }
 
-# W and Y are vowels said quickly on the way into the next one, so for now they borrow a vowel's targets
-# and get their speed from a short duration in prosody.py. Milestone 5 may give them their own.
-GLIDE_VOWELS: dict[str, str] = {
-    "W": "UW",  # we
-    "Y": "IY",  # you
+# Targets for the voiced, vowel-like consonants, in the same format as VOWEL_FORMANTS. Values are
+# approximately Klatt's (1980) parameter tables for a male voice; NG's are an estimate (the back of the
+# tongue brings F2 and F3 close together). Each is held briefly, so the glides into and out of it carry most
+# of the information:
+#   - W and Y are quick versions of UW and IY, with an even lower F1 (the mouth is more closed)
+#   - L and R share F1 and F2; R's very low F3 (about 1400 Hz) is what makes it sound like R
+#   - M, N and NG have nearly the same murmur; they're told apart by their F2 (lips M, tongue tip N,
+#     tongue back NG), which the neighboring vowels glide toward
+CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
+    "W": [(290, 50), (610, 80), (2150, 60)],  # we
+    "Y": [(260, 40), (2070, 250), (3020, 500)],  # you
+    "L": [(310, 50), (1050, 100), (2880, 280)],  # let
+    "R": [(310, 70), (1060, 100), (1380, 120)],  # red
+    "M": [(480, 40), (1270, 200), (2130, 200)],  # me
+    "N": [(480, 40), (1340, 300), (2470, 300)],  # no
+    "NG": [(480, 40), (1900, 300), (2400, 300)],  # sing
 }
+
+# Where the nasal zero (an antiresonance: a dip in the spectrum, see synthesizer.antiresonator) moves during
+# M, N and NG. The rest of the time it sits on the nasal pole and cancels it out.
+NASAL_ZERO_HZ = 450
