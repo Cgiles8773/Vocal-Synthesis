@@ -8,13 +8,14 @@ import numpy as np
 from .phoneme_targets import (
     CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
+    FRICATION,
     GLIDES,
     LIQUIDS,
     NASAL_ZERO_HZ,
     NASALS,
     VOWEL_FORMANTS,
 )
-from .prosody import Segment
+from .prosody import UNVOICED, Segment
 from .synthesizer import NASAL_POLE_HZ, SAMPLE_RATE
 
 # How long the formants take to glide from one phoneme's targets to the next. Half the transition sits on
@@ -38,11 +39,16 @@ CONSONANT_VOICING = {
 # How long the nasal zero takes to move at the edges of M, N and NG. The soft palate moves quickly, and the
 # abrupt change in sound is part of what makes a nasal recognizable.
 NASAL_RAMP_MS = 20
+# How long the hiss takes to fade in or out at the edges of a fricative. Longer than VOICING_RAMP_MS, so
+# the voicing of a neighboring vowel and the hiss overlap slightly instead of leaving a gap.
+NOISE_RAMP_MS = 20
 # Pitch used when no segment has pitch targets (a hand-built segment list, or only pauses).
 DEFAULT_F0 = 120.0
 # Formants used when no segment has formant targets (only pauses). Unheard, since voicing is 0 throughout,
 # but the resonators still need valid values.
 NEUTRAL_VOWEL = "AH"
+# Frication bumps used when no segment is a fricative. Unheard, since the noise is 0 throughout.
+NEUTRAL_FRICATIVE = "S"
 
 
 @dataclass
@@ -57,7 +63,11 @@ class ParameterTracks:
     formant_bandwidths: np.ndarray
     voicing_amplitude: np.ndarray  # how much glottal source to use (0 for silence)
     nasal_zero_frequency: np.ndarray  # NASAL_POLE_HZ (no effect) except during nasals
-    # TODO (milestone 6): noise_amplitude for fricatives and aspiration
+    noise_amplitude: np.ndarray  # how much hiss to use (1 during fricatives, 0 elsewhere)
+    # The parallel bank's bumps for the hiss (FRICATION), each of shape (n_samples, n_bumps); gains linear
+    frication_frequencies: np.ndarray
+    frication_bandwidths: np.ndarray
+    frication_gains: np.ndarray
 
 
 # A keyframe pins a parameter to a value at one sample: (sample_position, values). Between keyframes, the
@@ -99,8 +109,8 @@ def formant_targets(
     """The (frequency, bandwidth) list a phoneme starts at and the one it ends at,
     or None for a pause.
 
-    Monophthongs and the vowel-like consonants (CONSONANT_FORMANTS: W Y L R M N
-    NG) start and end at the same targets. Diphthongs start at one vowel's
+    Monophthongs and the consonants in CONSONANT_FORMANTS (W Y L R M N NG S SH)
+    start and end at the same targets. Diphthongs start at one vowel's
     targets and end at another's (DIPHTHONG_ENDPOINTS).
     """
     if phoneme == "":
@@ -187,14 +197,13 @@ def voicing_keyframes(
     bounds: list[tuple[int, int]],
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
-    """Voicing is 0 inside pauses, CONSONANT_VOICING inside nasals, liquids and
-    glides, and 1 inside vowels, ramping over VOICING_RAMP_MS where it changes.
-    (Milestone 6 adds unvoiced consonants, which also get 0 here and a noise
-    level instead.)
+    """Voicing is 0 inside pauses and unvoiced consonants (S, SH...),
+    CONSONANT_VOICING inside nasals, liquids and glides, and 1 inside vowels,
+    ramping over VOICING_RAMP_MS where it changes.
     """
 
     def level_of(phoneme):
-        if phoneme == "":
+        if phoneme == "" or phoneme in UNVOICED:
             return 0.0
         return CONSONANT_VOICING.get(phoneme, 1.0)
 
@@ -214,6 +223,60 @@ def nasal_zero_keyframes(
         lambda p: NASAL_ZERO_HZ if p in NASALS else NASAL_POLE_HZ,
         NASAL_RAMP_MS,
         sample_rate,
+    )
+
+
+def noise_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """The hiss is on (1) during fricatives and off (0) elsewhere, fading over
+    NOISE_RAMP_MS where it changes."""
+    return level_keyframes(
+        segments,
+        bounds,
+        lambda p: 1.0 if p in FRICATION else 0.0,
+        NOISE_RAMP_MS,
+        sample_rate,
+    )
+
+
+def frication_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[Keyframe]:
+    """Each fricative's bumps (FRICATION), held through the segment. Values are
+    flattened [frequencies..., bandwidths..., gains...], with gains converted
+    from dB to linear.
+
+    Like formant_keyframes, other segments get no keyframes, so the bumps glide
+    straight across them, unheard since the noise is off there. Keyframes sit
+    NOISE_RAMP_MS / 2 inside each fricative, so two fricatives in a row (S SH)
+    change over while the noise is ramping, never on the same sample.
+    """
+    ramp = NOISE_RAMP_MS / 1000 * sample_rate
+    keyframes = []
+    for segment, (start, end) in zip(segments, bounds):
+        if segment.phoneme not in FRICATION:
+            continue
+        values = frication_values(segment.phoneme)
+        inset = min(ramp / 2, (end - start) / 2)
+        keyframes.append((start + inset, values))
+        keyframes.append((end - inset, values))
+    if not keyframes:
+        keyframes = [(0, frication_values(NEUTRAL_FRICATIVE))]
+    return keyframes
+
+
+def frication_values(phoneme: str) -> list[float]:
+    """FRICATION[phoneme] flattened to [frequencies..., bandwidths..., linear gains...]."""
+    bumps = FRICATION[phoneme]
+    return (
+        [frequency for frequency, _, _ in bumps]
+        + [bandwidth for _, bandwidth, _ in bumps]
+        + [10 ** (gain_db / 20) for _, _, gain_db in bumps]
     )
 
 
@@ -266,7 +329,11 @@ def build_tracks(
     """
     if not segments:
         empty = np.zeros(0)
-        return ParameterTracks(empty, np.zeros((0, 3)), np.zeros((0, 3)), empty, empty)
+        n_bumps = len(FRICATION[NEUTRAL_FRICATIVE])
+        return ParameterTracks(
+            empty, np.zeros((0, 3)), np.zeros((0, 3)), empty, empty,
+            empty, np.zeros((0, n_bumps)), np.zeros((0, n_bumps)), np.zeros((0, n_bumps)),
+        )
     bounds = segment_bounds(segments=segments, sample_rate=sample_rate)
     n_samples = bounds[-1][1]
     formants = interpolate(formant_keyframes(segments=segments, bounds=bounds), n_samples=n_samples)
@@ -275,6 +342,9 @@ def build_tracks(
     pitch = [(pos, [f0]) for pos, f0 in pitch_keyframes(segments, bounds, sample_rate)]
     voicing = [(pos, [level]) for pos, level in voicing_keyframes(segments, bounds, sample_rate)]
     nasal_zero = [(pos, [hz]) for pos, hz in nasal_zero_keyframes(segments, bounds, sample_rate)]
+    noise = [(pos, [level]) for pos, level in noise_keyframes(segments, bounds, sample_rate)]
+    frication = interpolate(frication_keyframes(segments, bounds, sample_rate), n_samples)
+    n_bumps = frication.shape[1] // 3
 
     return ParameterTracks(
         f0=interpolate(pitch, n_samples)[:,0],
@@ -282,4 +352,8 @@ def build_tracks(
         formant_bandwidths=formants[:, n:],
         voicing_amplitude=interpolate(voicing, n_samples)[:, 0],
         nasal_zero_frequency=interpolate(nasal_zero, n_samples)[:, 0],
+        noise_amplitude=interpolate(noise, n_samples)[:, 0],
+        frication_frequencies=frication[:, :n_bumps],
+        frication_bandwidths=frication[:, n_bumps : 2 * n_bumps],
+        frication_gains=frication[:, 2 * n_bumps :],
     )

@@ -43,7 +43,7 @@ DIPHTHONG_ENDPOINTS: dict[str, tuple[str, str]] = {
     "OW": ("AH", "UW"),  # boat
 }
 
-# Targets for the voiced, vowel-like consonants, in the same format as VOWEL_FORMANTS. Values are
+# Targets for the consonants, in the same format as VOWEL_FORMANTS. Values are
 # approximately Klatt's (1980) parameter tables for a male voice; NG's are an estimate (the back of the
 # tongue brings F2 and F3 close together). Each is held briefly, so the glides into and out of it carry most
 # of the information:
@@ -51,6 +51,8 @@ DIPHTHONG_ENDPOINTS: dict[str, tuple[str, str]] = {
 #   - L and R share F1 and F2; R's very low F3 (about 1400 Hz) is what makes it sound like R
 #   - M, N and NG have nearly the same murmur; they're told apart by their F2 (lips M, tongue tip N,
 #     tongue back NG), which the neighboring vowels glide toward
+#   - S and SH are unvoiced, so these formants are never heard during them. They're where the mouth is
+#     shaped, though, so the neighboring vowels glide toward them, which helps tell S from SH
 CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
     "W": [(290, 50), (610, 80), (2150, 60)],  # we
     "Y": [(260, 40), (2070, 250), (3020, 500)],  # you
@@ -59,6 +61,21 @@ CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
     "M": [(480, 40), (1270, 200), (2130, 200)],  # me
     "N": [(480, 40), (1340, 300), (2470, 300)],  # no
     "NG": [(480, 40), (1900, 300), (2400, 300)],  # sing
+    "S": [(320, 200), (1390, 80), (2530, 200)],  # see
+    "SH": [(300, 200), (1840, 100), (2750, 300)],  # she
+}
+
+# The hiss of each fricative: noise shaped by a few broad bumps, as (frequency_hz, bandwidth_hz, gain_db).
+# Gains set both the shape of the hiss and how loud it is: as set, S is about 10 dB quieter than AA and SH
+# about 7 dB quieter (SH is louder than S in real speech too). A bump's loudness also grows with its
+# bandwidth, since a wider bump lets through more noise. The bumps are added together (synthesizer.parallel_bank) rather than chained like the vowel formants.
+# Every fricative has the same number of bumps, so they fit in one parameter track; a bump can be turned
+# down to nothing with a very low gain. Tune by ear:
+#   - S: the tongue tip makes a narrow gap near the teeth, so the hiss is high, from about 4.5 kHz up
+#   - SH: the gap is further back, behind a larger space, so the hiss is lower (2.5-4 kHz) and louder
+FRICATION: dict[str, list[tuple[float, float, float]]] = {
+    "S": [(5000, 1200, -13), (6800, 1500, -11)],
+    "SH": [(2700, 600, -1), (4200, 1500, -9)],
 }
 
 # Where the nasal zero (an antiresonance: a dip in the spectrum, see synthesizer.antiresonator) moves during

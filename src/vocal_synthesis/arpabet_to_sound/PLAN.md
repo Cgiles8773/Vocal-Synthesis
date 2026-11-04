@@ -92,9 +92,9 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
 | `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Done (duration table, pre-pause lengthening, declination) |
-| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Vowels, diphthongs, nasals, liquids, glides |
-| `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Done (vowels) |
-| `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade with nasal pole-zero pair |
+| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Vowels, diphthongs, nasals, liquids, glides, S and SH |
+| `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Voicing, formants, nasal zero, noise and frication bumps |
+| `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade with nasal pole-zero pair; noise through a parallel bank |
 | `audio.py` | Write WAV files, play sound | float samples | file / speakers | Done |
 | `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Done |
 | `__main__.py` | Listening demo: a vowel, ARPAbet or text | command line | WAV + playback | Done |
@@ -159,7 +159,14 @@ These are voiced and vowel-like, so they reuse everything so far.
 - **L, R** have their own formant targets. R's defining feature is a very low F3 (about 1600 Hz).
 - **M, N, NG** need something new: the nose adds an **antiresonance** (a dip in the spectrum, the opposite of a formant). Klatt's antiresonator is the resonator equation inverted. M, N and NG then sound alike on their own; they're told apart by the formant transitions into the neighboring vowel.
 
-### Milestone 6: Fricatives (S SH Z ZH F TH V DH HH)
+### Milestone 6: Fricatives (S SH Z ZH F TH V DH HH) (in progress: S and SH done; confirm by ear)
+```
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AA S AA . AA SH AA ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "S IY . SH IY ."
+python -m vocal_synthesis.arpabet_to_sound --text "Miss Shaw saw me."
+```
+**S and SH, as built:** during a fricative, voicing turns off and a second source, noise, turns on (the `noise_amplitude` track, ramping over 20 ms). The noise goes through two broad bumps added side by side (`parallel_bank`), whose frequencies and loudness come from `FRICATION` in `phoneme_targets.py`. S's bumps sit at 5000 and 6800 Hz, SH's at 2700 and 4200 Hz, and SH is set a little louder (about 7 dB below a vowel vs about 10 for S). S and SH also get formant targets (Klatt's), never heard during the hiss itself but pulling the neighboring vowels' formants toward them. To tune: the bumps and gains in `FRICATION`, `NOISE_RAMP_MS` in `parameters.py`, and the fricative duration (90 ms) in `prosody.py`.
+
 - New source: **noise** (`np.random.default_rng().standard_normal(n)`), mixed with the voiced source by `noise_amplitude` and `voicing_amplitude` tracks.
 - Klatt filters noise with a **parallel** bank (separate resonators added together, each with its own gain) rather than the cascade, because fricative spectra are a few broad bumps. Start with S (energy around 4-8 kHz) and SH (around 2.5-4 kHz); they're the easiest to get right.
 - Voiced fricatives (Z, ZH, V, DH) are the unvoiced ones plus voicing.

@@ -29,8 +29,10 @@ from vocal_synthesis.arpabet_to_sound.parameters import (
     flatten,
     formant_keyframes,
     formant_targets,
+    frication_keyframes,
     interpolate,
     nasal_zero_keyframes,
+    noise_keyframes,
     pitch_keyframes,
     segment_bounds,
     voicing_keyframes,
@@ -38,6 +40,7 @@ from vocal_synthesis.arpabet_to_sound.parameters import (
 from vocal_synthesis.arpabet_to_sound.phoneme_targets import (
     CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
+    FRICATION,
     NASAL_ZERO_HZ,
     VOWEL_FORMANTS,
 )
@@ -59,6 +62,8 @@ from vocal_synthesis.arpabet_to_sound.synthesizer import (
     SAMPLE_RATE,
     antiresonator,
     glottal_source,
+    parallel_bank,
+    peak_gain,
     resonator,
     synthesize_tracks,
     synthesize_vowel,
@@ -142,6 +147,49 @@ def test_resonator_passes_dc_at_unity_gain():
     assert steady[-1] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("frequency, bandwidth", [(500.0, 60.0), (2700.0, 600.0), (6800.0, 1500.0)])
+def test_peak_gain_is_the_resonators_gain_at_its_frequency(frequency, bandwidth):
+    impulse = np.zeros(SAMPLE_RATE)
+    impulse[0] = 1.0
+    spectrum = np.abs(np.fft.rfft(resonator(impulse, frequency, bandwidth)))  # 1 second: one bin per Hz
+    assert spectrum[int(frequency)] == pytest.approx(peak_gain(frequency, bandwidth), rel=0.001)
+    # For narrow bumps that's also the very top of the peak; wide ones near 8 kHz lean slightly.
+    if bandwidth < 1000:
+        assert spectrum.max() == pytest.approx(peak_gain(frequency, bandwidth), rel=0.01)
+
+
+def bank_spectrum(bumps, n_samples=SAMPLE_RATE):
+    """Power spectrum of white noise through a parallel bank of constant (frequency, bandwidth, gain) bumps."""
+    columns = [np.full((n_samples, len(bumps)), [bump[i] for bump in bumps]) for i in range(3)]
+    noise = np.random.default_rng(1).standard_normal(n_samples)
+    out = parallel_bank(noise, *columns)
+    return np.abs(np.fft.rfft(out)) ** 2, np.fft.rfftfreq(n_samples, 1 / SAMPLE_RATE)
+
+
+def band_power(spectrum, frequencies, low, high):
+    """Mean power per frequency bin between low and high Hz."""
+    return spectrum[(frequencies >= low) & (frequencies < high)].mean()
+
+
+def test_parallel_bank_gain_sets_each_bump_independently():
+    # Turning one bump up by 12 dB raises the spectrum around it by about 12 dB, and barely touches the other.
+    quiet, frequencies = bank_spectrum([(2000, 300, 1.0), (5000, 300, 1.0)])
+    loud, _ = bank_spectrum([(2000, 300, 1.0), (5000, 300, 10 ** (12 / 20))])
+
+    def change_db(low, high):
+        return 10 * np.log10(band_power(loud, frequencies, low, high) / band_power(quiet, frequencies, low, high))
+
+    assert change_db(4800, 5200) == pytest.approx(12, abs=1)
+    assert abs(change_db(1800, 2200)) < 1
+
+
+def test_parallel_bank_flips_signs_so_neighboring_bumps_dont_cancel():
+    # Between two bumps, adding them with the same sign makes a deep dip; Klatt's alternating signs fill it.
+    spectrum, frequencies = bank_spectrum([(2600, 500, 1.0), (3800, 1200, 0.5)])
+    between = band_power(spectrum, frequencies, 3000, 3400)
+    assert between > 0.5 * band_power(spectrum, frequencies, 2400, 2800)
+
+
 # --- vowels ---
 
 
@@ -209,8 +257,19 @@ def test_targets_are_sane(phoneme):
     assert all(b >= 40 for _, b in targets)
 
 
-def test_milestone_5_consonants_have_targets():
-    assert set(CONSONANT_FORMANTS) == {"W", "Y", "L", "R", "M", "N", "NG"}
+def test_consonants_with_targets_so_far():
+    # Milestone 5 (W Y L R M N NG) and the start of milestone 6 (S SH).
+    assert set(CONSONANT_FORMANTS) == {"W", "Y", "L", "R", "M", "N", "NG", "S", "SH"}
+
+
+@pytest.mark.parametrize("phoneme", sorted(FRICATION))
+def test_frication_bumps_are_sane(phoneme):
+    # Every fricative needs formant targets too (for the transitions), the same number of bumps (they share
+    # one track), and resonators that stay stable.
+    bumps = FRICATION[phoneme]
+    assert phoneme in CONSONANT_FORMANTS
+    assert len(bumps) == len(FRICATION["S"])
+    assert all(f < SAMPLE_RATE / 2 and b >= 40 for f, b, _ in bumps)
 
 
 def test_consonant_targets_have_their_defining_features():
@@ -278,6 +337,31 @@ def test_nasal_zero_moves_only_during_nasals():
     assert levels == [NASAL_POLE_HZ, NASAL_ZERO_HZ, NASAL_POLE_HZ, NASAL_ZERO_HZ]
 
 
+def test_voicing_is_off_and_noise_on_during_fricatives():
+    segments = [Segment("AA", 100), Segment("S", 100), Segment("SH", 100), Segment("", 100)]
+    bounds = segment_bounds(segments)
+    assert [level for _, level in voicing_keyframes(segments, bounds)][::2] == [1.0, 0.0, 0.0, 0.0]
+    assert [level for _, level in noise_keyframes(segments, bounds)][::2] == [0.0, 1.0, 1.0, 0.0]
+
+
+def test_frication_keyframes_hold_each_fricative_and_skip_the_rest():
+    segments = [Segment("AA", 100), Segment("S", 100), Segment("SH", 100), Segment("AA", 100)]
+    keyframes = frication_keyframes(segments, segment_bounds(segments))
+    assert len(keyframes) == 4  # two each for S and SH, none for the vowels
+    positions = [p for p, _ in keyframes]
+    assert positions == sorted(positions) and len(set(positions)) == 4  # S -> SH never on one sample
+    s_frequencies = [f for f, _, _ in FRICATION["S"]]
+    s_gains = [10 ** (g / 20) for _, _, g in FRICATION["S"]]
+    n = len(s_frequencies)
+    assert keyframes[0][1][:n] == s_frequencies
+    assert keyframes[0][1][2 * n :] == pytest.approx(s_gains)  # dB -> linear
+
+
+def test_frication_keyframes_without_fricatives():
+    segments = [Segment("AA", 100)]
+    assert len(frication_keyframes(segments, segment_bounds(segments))) == 1
+
+
 def test_pitch_keyframes_convert_ms_to_absolute_samples():
     segments = [Segment("AA", 100, [(50, 130.0)]), Segment("IY", 100, [(50, 110.0)])]
     assert pitch_keyframes(segments, segment_bounds(segments)) == [(ms(50), 130.0), (ms(150), 110.0)]
@@ -301,6 +385,10 @@ def test_build_tracks_shapes():
     n = ms(400)
     assert tracks.f0.shape == tracks.voicing_amplitude.shape == (n,)
     assert tracks.formant_frequencies.shape == tracks.formant_bandwidths.shape == (n, 3)
+    assert tracks.noise_amplitude.shape == (n,)
+    n_bumps = len(FRICATION["S"])
+    assert (tracks.frication_frequencies.shape == tracks.frication_bandwidths.shape
+            == tracks.frication_gains.shape == (n, n_bumps))
 
 
 def test_build_tracks_holds_targets_and_glides_across_the_boundary():
@@ -337,6 +425,7 @@ def test_build_tracks_handles_only_pauses_and_nothing():
     assert np.all(tracks.voicing_amplitude == 0.0)
     assert np.all(np.isfinite(tracks.formant_frequencies))
     assert len(build_tracks([]).f0) == 0
+    assert build_tracks([]).frication_gains.shape == (0, len(FRICATION["S"]))
 
 
 # --- synthesis from tracks ---
@@ -384,6 +473,45 @@ def test_nasals_change_the_spectrum_not_just_the_level():
     nasal, _ = spectrum_of(NASAL_ZERO_HZ)
     near_zero = (frequencies > 400) & (frequencies < 500)
     assert nasal[near_zero].sum() / nasal.sum() < plain[near_zero].sum() / plain.sum()
+
+
+def fricative_spectrum(phoneme):
+    """Power spectrum of the middle of a held fricative."""
+    samples = synthesize_tracks(build_tracks([Segment(phoneme, 400)]))[ms(100) : ms(300)]
+    return np.abs(np.fft.rfft(samples)) ** 2, np.fft.rfftfreq(len(samples), 1 / SAMPLE_RATE)
+
+
+def test_s_hiss_is_high():
+    spectrum, frequencies = fricative_spectrum("S")
+    assert spectrum[frequencies >= 4000].sum() > 0.85 * spectrum.sum()
+    assert band_power(spectrum, frequencies, 5000, 7500) > 10 * band_power(spectrum, frequencies, 2000, 3500)
+
+
+def test_sh_hiss_is_lower_than_s():
+    spectrum, frequencies = fricative_spectrum("SH")
+    peak = band_power(spectrum, frequencies, 2500, 4000)
+    assert peak > 2 * band_power(spectrum, frequencies, 5500, 8000)
+    assert peak > 10 * band_power(spectrum, frequencies, 500, 1500)
+
+
+def test_fricatives_are_quieter_than_vowels_and_sh_is_louder_than_s():
+    def level(phoneme):
+        samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment(phoneme, 300), Segment("AA", 300)]))
+        return level_db(samples, 400, 500) - level_db(samples, 100, 200)
+
+    s, sh = level("S"), level("SH")
+    assert -14 < s < sh < -3
+
+
+def test_fricative_is_unvoiced():
+    # No glottal pulses: almost nothing below 1 kHz, where a voice's pitch and strongest harmonics are.
+    spectrum, frequencies = fricative_spectrum("S")
+    assert spectrum[frequencies < 1000].sum() < 0.01 * spectrum.sum()
+
+
+def test_noise_is_repeatable():
+    tracks = build_tracks([Segment("AA", 200), Segment("S", 100)])
+    np.testing.assert_array_equal(synthesize_tracks(tracks), synthesize_tracks(tracks))
 
 
 def test_synthesize_tracks_handles_only_pauses_and_nothing():
@@ -509,6 +637,12 @@ def test_question_pitch_rises_in_the_audio_tracks():
 def test_milestone_5_sentences_end_to_end():
     # text_to_arpabet output for "Will you marry me?" and "We are all well."
     for arpabet in ["W IH L | Y UW | M EH R IY | M IY ?", "W IY | AA R | AO L | W EH L ."]:
+        samples = arpabet_to_sound(arpabet.split())
+        assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
+
+
+def test_milestone_6_fricatives_end_to_end():
+    for arpabet in ["S IY | Y UW .", "SH IY | S EH L", "AA S AA . AA SH AA ."]:
         samples = arpabet_to_sound(arpabet.split())
         assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
 

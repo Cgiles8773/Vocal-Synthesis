@@ -19,6 +19,13 @@ FIXED_FORMANTS = [(3300, 250), (3750, 200)]
 NASAL_POLE_HZ = 270
 NASAL_BANDWIDTH = 100
 
+# The noise for fricatives comes from a random number generator. A fixed seed means the same input always
+# gives exactly the same audio, which keeps tests and listening comparisons repeatable.
+NOISE_SEED = 0
+# Scales the noise to roughly the vowels' level: a 0 dB frication bump 1200 Hz wide comes out about as loud
+# as AA. To make one fricative louder or quieter, change its gains in FRICATION (phoneme_targets.py).
+NOISE_LEVEL = 0.06
+
 # Fade in/out length. Starting or stopping a waveform abruptly makes an audible click.
 FADE_SECONDS = 0.01
 
@@ -135,6 +142,60 @@ def antiresonator(
     return (signal - B * x1 - C * x2) / A
 
 
+def peak_gain(
+    frequency: float | np.ndarray,
+    bandwidth: float | np.ndarray,
+    sample_rate: int = SAMPLE_RATE,
+) -> float | np.ndarray:
+    """How much resonator() amplifies its own frequency.
+
+    resonator() is scaled to pass 0 Hz unchanged, so its peak height depends on
+    where the peak is and how narrow it is. Dividing by this makes the peak 1
+    instead, so a gain in a table means the same thing for every bump. (A wide
+    resonator close to 8 kHz peaks slightly off its frequency; this is the gain
+    at the frequency itself.)
+    """
+    T = 1 / sample_rate
+    C = -np.exp(-2 * np.pi * np.asarray(bandwidth) * T)
+    B = 2 * np.exp(-np.pi * np.asarray(bandwidth) * T) * np.cos(2 * np.pi * np.asarray(frequency) * T)
+    A = 1 - B - C
+    # The resonator's response at `frequency`: the equation in resonator() with every y[n-k] replaced by
+    # y[n] * z^k, where z is one sample's turn of a sine wave at that frequency.
+    z = np.exp(-2j * np.pi * np.asarray(frequency) * T)
+    return np.abs(A / (1 - B * z - C * z * z))
+
+
+def parallel_bank(
+    signal: np.ndarray,
+    frequencies: np.ndarray,
+    bandwidths: np.ndarray,
+    gains: np.ndarray,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Klatt's (1980) parallel branch: run `signal` through several resonators
+    side by side and add the results, each scaled by its own gain.
+
+    The cascade (one resonator after another) suits vowels, whose formant
+    levels follow automatically from their frequencies. Fricatives are a few
+    broad bumps of hiss whose levels have to be set independently, which is
+    what separate gains allow.
+
+    All arguments after `signal` have shape (n_samples, n_resonators); gains are
+    linear, with 1 meaning the resonator's peak passes at its input level.
+    Following Klatt, the input is differentiated first (cutting low
+    frequencies, which hiss doesn't have), and every other resonator's sign is
+    flipped: neighboring resonators are out of step with each other between
+    their peaks, and flipping the sign keeps them from cancelling out there.
+    """
+    signal = np.diff(signal, prepend=0.0)
+    out = np.zeros(len(signal))
+    for k in range(frequencies.shape[1]):
+        sign = (-1) ** k
+        scale = sign * gains[:, k] / peak_gain(frequencies[:, k], bandwidths[:, k], sample_rate)
+        out += scale * resonator(signal, frequencies[:, k], bandwidths[:, k], sample_rate)
+    return out
+
+
 def fade(signal: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     """Ramp the first and last FADE_SECONDS in and out to avoid clicks."""
     n = min(int(FADE_SECONDS * sample_rate), len(signal) // 2)
@@ -171,7 +232,12 @@ def synthesize_vowel(
     return normalize(fade(signal, sample_rate))
 
 def synthesize_tracks(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
-    """Synthesize from parameter tracks: like synthesize_vowel, but every control can change from sample to sample."""
+    """Synthesize from parameter tracks: like synthesize_vowel, but every control can change from sample to sample.
+
+    Two sources, each through its own filters, added at the end:
+      - voiced: glottal pulses -> nasal pole-zero pair -> formant cascade (vowels, nasals, liquids, glides)
+      - noise:  hiss -> parallel bank (fricatives)
+    """
     n_samples = len(tracks.f0)
     signal = glottal_source(tracks.f0, n_samples, sample_rate) * tracks.voicing_amplitude
     # The nasal pole-zero pair: no effect except during nasals, when the zero moves away from the pole.
@@ -182,4 +248,11 @@ def synthesize_tracks(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
                            tracks.formant_bandwidths[:, k], sample_rate)
     for frequency, bandwidth in FIXED_FORMANTS:
         signal = resonator(signal, frequency, bandwidth, sample_rate)
+
+    # Skipped when nothing is a fricative: the resonator loop is slow, and the result would be silence.
+    if tracks.noise_amplitude.any():
+        noise = np.random.default_rng(NOISE_SEED).standard_normal(n_samples)
+        noise *= NOISE_LEVEL * tracks.noise_amplitude
+        signal = signal + parallel_bank(noise, tracks.frication_frequencies,
+                                        tracks.frication_bandwidths, tracks.frication_gains, sample_rate)
     return normalize(fade(signal, sample_rate))
