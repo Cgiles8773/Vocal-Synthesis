@@ -25,6 +25,8 @@ from vocal_synthesis.arpabet_to_sound.audio import (
 from vocal_synthesis.arpabet_to_sound.parameters import (
     CONSONANT_VOICING,
     DEFAULT_F0,
+    aspiration_keyframes,
+    borrowed_targets,
     build_tracks,
     flatten,
     formant_keyframes,
@@ -38,10 +40,13 @@ from vocal_synthesis.arpabet_to_sound.parameters import (
     voicing_keyframes,
 )
 from vocal_synthesis.arpabet_to_sound.phoneme_targets import (
+    ASPIRATES,
     CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
     FRICATION,
+    FRICATIVES,
     NASAL_ZERO_HZ,
+    VOICED_FRICATIVES,
     VOWEL_FORMANTS,
 )
 from vocal_synthesis.arpabet_to_sound.prosody import (
@@ -65,8 +70,10 @@ from vocal_synthesis.arpabet_to_sound.synthesizer import (
     parallel_bank,
     peak_gain,
     resonator,
+    VOICED_NOISE_DIP,
     synthesize_tracks,
     synthesize_vowel,
+    voiced_noise_envelope,
 )
 
 
@@ -258,8 +265,27 @@ def test_targets_are_sane(phoneme):
 
 
 def test_consonants_with_targets_so_far():
-    # Milestone 5 (W Y L R M N NG) and the start of milestone 6 (S SH).
-    assert set(CONSONANT_FORMANTS) == {"W", "Y", "L", "R", "M", "N", "NG", "S", "SH"}
+    # Milestone 5 (W Y L R M N NG) and milestone 6 (the fricatives, except HH, which borrows its targets).
+    assert set(CONSONANT_FORMANTS) == {"W", "Y", "L", "R", "M", "N", "NG"} | (FRICATIVES - ASPIRATES)
+
+
+def test_every_fricative_but_hh_has_hiss():
+    # HH's noise goes through the formants instead (aspiration_keyframes).
+    assert set(FRICATION) == FRICATIVES - ASPIRATES
+    assert VOICED_FRICATIVES < FRICATIVES
+
+
+def test_voiced_fricatives_are_quieter_versions_of_unvoiced_ones():
+    # Same bumps, each turned down: the air that makes the hiss is partly spent vibrating the vocal folds.
+    for voiced, unvoiced in [("Z", "S"), ("ZH", "SH"), ("V", "F"), ("DH", "TH")]:
+        for (fv, bv, gv), (fu, bu, gu) in zip(FRICATION[voiced], FRICATION[unvoiced]):
+            assert (fv, bv) == (fu, bu) and gv < gu
+
+
+def test_f_and_th_are_told_apart_by_f2():
+    # Their hiss is nearly the same, so the transitions carry the difference: F2 is lower for the lips.
+    f2 = {p: CONSONANT_FORMANTS[p][1][0] for p in ["F", "V", "TH", "DH"]}
+    assert f2["F"] == f2["V"] < f2["TH"] == f2["DH"]
 
 
 @pytest.mark.parametrize("phoneme", sorted(FRICATION))
@@ -344,6 +370,41 @@ def test_voicing_is_off_and_noise_on_during_fricatives():
     assert [level for _, level in noise_keyframes(segments, bounds)][::2] == [0.0, 1.0, 1.0, 0.0]
 
 
+def test_voiced_fricatives_have_both_voicing_and_noise():
+    segments = [Segment("S", 100), Segment("Z", 100), Segment("V", 100), Segment("AA", 100)]
+    bounds = segment_bounds(segments)
+    assert [level for _, level in voicing_keyframes(segments, bounds)][::2] == [
+        0.0, CONSONANT_VOICING["Z"], CONSONANT_VOICING["V"], 1.0
+    ]
+    assert 0 < CONSONANT_VOICING["Z"] < 1
+    assert [level for _, level in noise_keyframes(segments, bounds)][::2] == [1.0, 1.0, 1.0, 0.0]
+
+
+def test_hh_is_breath_noise_not_hiss():
+    segments = [Segment("AA", 100), Segment("HH", 100), Segment("AA", 100)]
+    bounds = segment_bounds(segments)
+    assert [level for _, level in aspiration_keyframes(segments, bounds)][::2] == [0.0, 1.0, 0.0]
+    assert [level for _, level in noise_keyframes(segments, bounds)][::2] == [0.0, 0.0, 0.0]
+    assert [level for _, level in voicing_keyframes(segments, bounds)][::2] == [1.0, 0.0, 1.0]
+
+
+def test_hh_borrows_the_next_phonemes_formants():
+    assert borrowed_targets(["HH", "IY"], 0) == VOWEL_FORMANTS["IY"]
+    assert borrowed_targets(["AA", "HH", "AY"], 1) == VOWEL_FORMANTS["AA"]  # AY starts at AA
+    # A pause or the end next: the previous phoneme's end instead. AY ends at IY.
+    assert borrowed_targets(["AY", "HH", ""], 1) == VOWEL_FORMANTS["IY"]
+    assert borrowed_targets(["AY", "HH"], 1) == VOWEL_FORMANTS["IY"]
+    # Nothing to borrow from: the neutral vowel.
+    assert borrowed_targets(["HH"], 0) == VOWEL_FORMANTS["AH"]
+    assert borrowed_targets(["", "HH", "HH", ""], 1) == VOWEL_FORMANTS["AH"]
+
+
+def test_hh_holds_the_next_vowels_formants_in_the_tracks():
+    tracks = build_tracks([Segment("AA", 200), Segment("HH", 100), Segment("IY", 200)])
+    np.testing.assert_allclose(tracks.formant_frequencies[ms(250)], IY_F)  # middle of HH
+    np.testing.assert_allclose(tracks.formant_frequencies[ms(400)], IY_F)  # and on into IY, unchanged
+
+
 def test_frication_keyframes_hold_each_fricative_and_skip_the_rest():
     segments = [Segment("AA", 100), Segment("S", 100), Segment("SH", 100), Segment("AA", 100)]
     keyframes = frication_keyframes(segments, segment_bounds(segments))
@@ -385,7 +446,7 @@ def test_build_tracks_shapes():
     n = ms(400)
     assert tracks.f0.shape == tracks.voicing_amplitude.shape == (n,)
     assert tracks.formant_frequencies.shape == tracks.formant_bandwidths.shape == (n, 3)
-    assert tracks.noise_amplitude.shape == (n,)
+    assert tracks.noise_amplitude.shape == tracks.aspiration_amplitude.shape == (n,)
     n_bumps = len(FRICATION["S"])
     assert (tracks.frication_frequencies.shape == tracks.frication_bandwidths.shape
             == tracks.frication_gains.shape == (n, n_bumps))
@@ -426,6 +487,7 @@ def test_build_tracks_handles_only_pauses_and_nothing():
     assert np.all(np.isfinite(tracks.formant_frequencies))
     assert len(build_tracks([]).f0) == 0
     assert build_tracks([]).frication_gains.shape == (0, len(FRICATION["S"]))
+    assert len(build_tracks([]).aspiration_amplitude) == 0
 
 
 # --- synthesis from tracks ---
@@ -503,14 +565,86 @@ def test_fricatives_are_quieter_than_vowels_and_sh_is_louder_than_s():
     assert -14 < s < sh < -3
 
 
+def test_z_and_zh_hiss_matches_s_and_sh():
+    # The voicing sits low (below 1 kHz), so compare the hiss above it.
+    z, frequencies = fricative_spectrum("Z")
+    zh, _ = fricative_spectrum("ZH")
+    assert band_power(z, frequencies, 5000, 7500) > 10 * band_power(z, frequencies, 2000, 3500)
+    assert band_power(zh, frequencies, 2500, 4000) > 2 * band_power(zh, frequencies, 5500, 8000)
+
+
+def test_f_and_th_are_weak_and_spread_out():
+    def level(phoneme):
+        samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment(phoneme, 300), Segment("AA", 300)]))
+        return level_db(samples, 400, 500) - level_db(samples, 100, 200)
+
+    s = level("S")
+    for phoneme in ["F", "TH"]:
+        assert level(phoneme) < s - 8
+        spectrum, frequencies = fricative_spectrum(phoneme)
+        # No one narrow region holds the hiss, unlike S and SH: both halves of 2.5-8 kHz carry a good share.
+        high = spectrum[frequencies >= 2500].sum()
+        assert spectrum[(frequencies >= 2500) & (frequencies < 5000)].sum() > 0.15 * high
+        assert spectrum[frequencies >= 5000].sum() > 0.15 * high
+
+
+@pytest.mark.parametrize("phoneme", sorted(VOICED_FRICATIVES))
+def test_voiced_fricatives_are_voiced_and_quieter_than_vowels(phoneme):
+    samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment(phoneme, 300), Segment("AA", 300)]))
+    assert level_db(samples, 400, 500) < level_db(samples, 100, 200) - 5
+    # Voicing puts energy at the pitch (120 Hz by default) and its first harmonics; the hiss has none there.
+    middle = samples[ms(400) : ms(500)]
+    spectrum = np.abs(np.fft.rfft(middle)) ** 2
+    frequencies = np.fft.rfftfreq(len(middle), 1 / SAMPLE_RATE)
+    assert spectrum[frequencies < 500].sum() > 0.3 * spectrum.sum()
+
+
+def test_voiced_fricative_hiss_pulses_with_the_voice():
+    tracks = build_tracks([Segment("S", 200), Segment("Z", 200)])
+    envelope = voiced_noise_envelope(tracks)
+    assert np.all(envelope[ms(50) : ms(150)] == 1.0)  # S: unvoiced, untouched
+    z = envelope[ms(250) : ms(350)]
+    assert set(np.unique(z)) == {1 - VOICED_NOISE_DIP, 1.0}
+    # The dips repeat once per pitch period.
+    dips = np.flatnonzero(np.diff(z) < 0)
+    assert np.diff(dips) == pytest.approx(SAMPLE_RATE / DEFAULT_F0, abs=1)
+
+
+def test_hh_is_a_whisper_of_the_next_vowel():
+    # HH's noise goes through the next vowel's formants: before IY (F2 2322) it has much more energy around
+    # 2.3 kHz than before AA (F2 1333), and less around AA's F1 and F2.
+    def hh_spectrum(vowel):
+        samples = synthesize_tracks(build_tracks([Segment("HH", 300), Segment(vowel, 200)]))[ms(50) : ms(250)]
+        spectrum = np.abs(np.fft.rfft(samples)) ** 2
+        return spectrum / spectrum.sum(), np.fft.rfftfreq(len(samples), 1 / SAMPLE_RATE)
+
+    before_iy, frequencies = hh_spectrum("IY")
+    before_aa, _ = hh_spectrum("AA")
+    assert band_power(before_iy, frequencies, 2100, 2500) > 5 * band_power(before_aa, frequencies, 2100, 2500)
+    assert band_power(before_aa, frequencies, 700, 1400) > 5 * band_power(before_iy, frequencies, 700, 1400)
+
+
+def test_hh_is_quieter_than_vowels_and_unvoiced():
+    samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment("HH", 300), Segment("AA", 300)]))
+    assert level_db(samples, 100, 200) - 25 < level_db(samples, 400, 500) < level_db(samples, 100, 200) - 8
+    # No glottal pulses: no sharp harmonics at multiples of the pitch, so neighboring bins are similar.
+    middle = samples[ms(350) : ms(550)]
+    spectrum = np.abs(np.fft.rfft(middle))
+    frequencies = np.fft.rfftfreq(len(middle), 1 / SAMPLE_RATE)
+    harmonics = [np.argmin(np.abs(frequencies - k * DEFAULT_F0)) for k in range(5, 10)]
+    between = [np.argmin(np.abs(frequencies - (k + 0.5) * DEFAULT_F0)) for k in range(5, 10)]
+    assert spectrum[harmonics].sum() < 3 * spectrum[between].sum()
+
+
 def test_fricative_is_unvoiced():
     # No glottal pulses: almost nothing below 1 kHz, where a voice's pitch and strongest harmonics are.
     spectrum, frequencies = fricative_spectrum("S")
     assert spectrum[frequencies < 1000].sum() < 0.01 * spectrum.sum()
 
 
-def test_noise_is_repeatable():
-    tracks = build_tracks([Segment("AA", 200), Segment("S", 100)])
+@pytest.mark.parametrize("phoneme", ["S", "Z", "HH"])
+def test_noise_is_repeatable(phoneme):
+    tracks = build_tracks([Segment("AA", 200), Segment(phoneme, 100)])
     np.testing.assert_array_equal(synthesize_tracks(tracks), synthesize_tracks(tracks))
 
 
@@ -554,6 +688,10 @@ def test_durations_turn_punctuation_into_pauses_and_drop_word_boundaries():
 
 def test_short_vowels_are_shorter_than_long_ones():
     assert DURATION_MS["IH"] < DURATION_MS["IY"] < DURATION_MS["AY"]
+
+
+def test_voiced_fricatives_are_shorter_than_unvoiced_ones():
+    assert all(DURATION_MS[v] < DURATION_MS[u] for v, u in [("Z", "S"), ("ZH", "SH"), ("V", "F"), ("DH", "TH")])
 
 
 def test_last_vowel_before_each_pause_is_lengthened():
@@ -642,7 +780,14 @@ def test_milestone_5_sentences_end_to_end():
 
 
 def test_milestone_6_fricatives_end_to_end():
-    for arpabet in ["S IY | Y UW .", "SH IY | S EH L", "AA S AA . AA SH AA ."]:
+    for arpabet in [
+        "S IY | Y UW .",
+        "SH IY | S EH L",
+        "AA S AA . AA SH AA .",
+        "DH AH | Z UW | HH AE Z | F AY V | TH IH N | V EY S AH Z .",  # the zoo has five thin vases
+        "HH IY | M EH ZH ER Z | HH ER | F IY V ER ?",  # he measures her fever?
+        "HH .",  # HH with nothing to borrow formants from
+    ]:
         samples = arpabet_to_sound(arpabet.split())
         assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
 

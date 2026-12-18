@@ -18,6 +18,7 @@ from .phoneme_targets import (
     MONOPHTHONGS,
     NASALS,
     STOPS,
+    VOICED_FRICATIVES,
 )
 
 
@@ -52,7 +53,8 @@ CLASS_DURATION_MS = [
     (NASALS, 70),
     (LIQUIDS, 70),
     (GLIDES, 60),  # a quick glide into the next vowel
-    (FRICATIVES, 90),
+    (FRICATIVES - VOICED_FRICATIVES, 90),
+    (VOICED_FRICATIVES, 70),  # the voiced ones are shorter, as in real speech
     (STOPS, 100),  # mostly the closure; milestone 7 splits it into closure, burst and aspiration
     (AFFRICATES, 100),
 ]

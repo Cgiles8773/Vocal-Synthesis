@@ -92,9 +92,9 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
 | `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Done (duration table, pre-pause lengthening, declination) |
-| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Vowels, diphthongs, nasals, liquids, glides, S and SH |
-| `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Voicing, formants, nasal zero, noise and frication bumps |
-| `synthesizer.py` | Source plus resonators | parameters | float samples | Voiced cascade with nasal pole-zero pair; noise through a parallel bank |
+| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Vowels, diphthongs, nasals, liquids, glides, fricatives |
+| `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Voicing, formants, nasal zero, hiss and frication bumps, breath noise (HH) |
+| `synthesizer.py` | Source plus resonators | parameters | float samples | Voice and breath noise through the cascade (with nasal pole-zero pair); hiss through a parallel bank |
 | `audio.py` | Write WAV files, play sound | float samples | file / speakers | Done |
 | `arpabet_to_sound.py` | Chains the stages | ARPAbet | samples | Done |
 | `__main__.py` | Listening demo: a vowel, ARPAbet or text | command line | WAV + playback | Done |
@@ -159,19 +159,36 @@ These are voiced and vowel-like, so they reuse everything so far.
 - **L, R** have their own formant targets. R's defining feature is a very low F3 (about 1600 Hz).
 - **M, N, NG** need something new: the nose adds an **antiresonance** (a dip in the spectrum, the opposite of a formant). Klatt's antiresonator is the resonator equation inverted. M, N and NG then sound alike on their own; they're told apart by the formant transitions into the neighboring vowel.
 
-### Milestone 6: Fricatives (S SH Z ZH F TH V DH HH) (in progress: S and SH done; confirm by ear)
+### Milestone 6: Fricatives (S SH Z ZH F TH V DH HH) (implemented; confirm by ear)
 ```
 python -m vocal_synthesis.arpabet_to_sound --arpabet "AA S AA . AA SH AA ."
-python -m vocal_synthesis.arpabet_to_sound --arpabet "S IY . SH IY ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AA Z AA . AA ZH AA ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AA F AA . AA TH AA . AA V AA . AA DH AA ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "HH AA . HH IY . HH UW ."
 python -m vocal_synthesis.arpabet_to_sound --text "Miss Shaw saw me."
+python -m vocal_synthesis.arpabet_to_sound --text "The zoo has five thin vases."
+python -m vocal_synthesis.arpabet_to_sound --text "He measures her fever?"
 ```
-**S and SH, as built:** during a fricative, voicing turns off and a second source, noise, turns on (the `noise_amplitude` track, ramping over 20 ms). The noise goes through two broad bumps added side by side (`parallel_bank`), whose frequencies and loudness come from `FRICATION` in `phoneme_targets.py`. S's bumps sit at 5000 and 6800 Hz, SH's at 2700 and 4200 Hz, and SH is set a little louder (about 7 dB below a vowel vs about 10 for S). S and SH also get formant targets (Klatt's), never heard during the hiss itself but pulling the neighboring vowels' formants toward them. To tune: the bumps and gains in `FRICATION`, `NOISE_RAMP_MS` in `parameters.py`, and the fricative duration (90 ms) in `prosody.py`.
+**As built.** A fricative is air forced through a narrow gap, so it adds a second sound source, **noise** (hiss), to the voice. The fricatives come in three kinds:
 
-- New source: **noise** (`np.random.default_rng().standard_normal(n)`), mixed with the voiced source by `noise_amplitude` and `voicing_amplitude` tracks.
-- Klatt filters noise with a **parallel** bank (separate resonators added together, each with its own gain) rather than the cascade, because fricative spectra are a few broad bumps. Start with S (energy around 4-8 kHz) and SH (around 2.5-4 kHz); they're the easiest to get right.
-- Voiced fricatives (Z, ZH, V, DH) are the unvoiced ones plus voicing.
-- **HH** is just noise through the *next vowel's* formants.
-- F/TH and V/DH are hard to distinguish even in real speech. Don't sink much time into them.
+- **Unvoiced (S SH F TH):** voicing turns off and the hiss turns on (the `noise_amplitude` track, ramping over 20 ms). The hiss goes through two broad bumps added side by side (`parallel_bank`), whose frequencies and loudness come from `FRICATION` in `phoneme_targets.py`:
+  - S: bumps at 5000 and 6800 Hz, about 10 dB below a vowel
+  - SH: 2700 and 4200 Hz, about 7 dB below (SH is the loudest fricative in real speech too)
+  - F and TH: two very wide bumps that spread a weak hiss over everything above about 2.5 kHz, about 22 dB below a vowel. Their hiss is nearly the same, as it is in real speech. What tells them apart is their formant targets (F2 lower for F, which is made with the lips), which the neighboring vowels glide toward.
+- **Voiced (Z ZH V DH):** the unvoiced fricative's bumps, 6 dB quieter, plus voicing at 0.3 (a low buzz under the hiss, about as loud as a nasal). While the voice plays, the hiss dips by half each time the vocal folds close (`VOICED_NOISE_DIP`), so the buzz and the hiss pulse together and sound like one sound rather than two. V and DH come out mostly buzz with only a trace of hiss, as in real speech (the DH in "the" is barely a fricative). They're also shorter than the unvoiced ones: 70 ms against 90.
+- **HH:** no bumps. HH is just breathing out through a mouth that's already shaped for the next sound, so its noise (the `aspiration_amplitude` track) goes through the *vowel* formants, the same path as the voice. HH takes the next phoneme's formant targets (`borrowed_targets`), which makes it a whispered start of that vowel: "he" and "ha" begin with different-sounding HHs. With a pause next, it takes the previous phoneme's instead.
+
+All fricatives except HH also have formant targets (approximately Klatt's), never heard during the hiss itself but pulling the neighboring vowels' formants toward them.
+
+**To tune by ear:**
+- each fricative's bumps and gains: `FRICATION` in `phoneme_targets.py`
+- how loud the buzz in Z ZH V DH is: `CONSONANT_VOICING` in `parameters.py`
+- how strongly their hiss pulses with the voice: `VOICED_NOISE_DIP` in `synthesizer.py`
+- how loud HH is: `ASPIRATION_LEVEL` in `synthesizer.py` (currently about 16 dB below a vowel)
+- how fast the hiss fades in and out: `NOISE_RAMP_MS` in `parameters.py`
+- fricative durations (90 ms unvoiced, 70 ms voiced): `CLASS_DURATION_MS` in `prosody.py`
+
+**Done when:** S/SH/Z/ZH are recognizable in context (e.g. "Miss Shaw saw me", "measures"), HH sounds like a breathy start to its vowel, and F/TH/V/DH are at least heard as soft fricatives. Don't sink much time into telling F from TH or V from DH: listeners often can't, even in real speech.
 
 ### Milestone 7: Stops and affricates (P T K B D G, CH JH)
 The hardest class. A stop is a short sequence:

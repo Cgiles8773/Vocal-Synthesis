@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .phoneme_targets import (
+    ASPIRATES,
     CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
     FRICATION,
@@ -13,6 +14,7 @@ from .phoneme_targets import (
     LIQUIDS,
     NASAL_ZERO_HZ,
     NASALS,
+    VOICED_FRICATIVES,
     VOWEL_FORMANTS,
 )
 from .prosody import UNVOICED, Segment
@@ -35,6 +37,8 @@ CONSONANT_VOICING = {
     **{phoneme: 0.35 for phoneme in NASALS},
     **{phoneme: 0.6 for phoneme in LIQUIDS},
     **{phoneme: 0.6 for phoneme in GLIDES},
+    # The narrow gap holds back the air, so the folds vibrate weakly; mostly a low buzz under the hiss.
+    **{phoneme: 0.3 for phoneme in VOICED_FRICATIVES},
 }
 # How long the nasal zero takes to move at the edges of M, N and NG. The soft palate moves quickly, and the
 # abrupt change in sound is part of what makes a nasal recognizable.
@@ -64,6 +68,7 @@ class ParameterTracks:
     voicing_amplitude: np.ndarray  # how much glottal source to use (0 for silence)
     nasal_zero_frequency: np.ndarray  # NASAL_POLE_HZ (no effect) except during nasals
     noise_amplitude: np.ndarray  # how much hiss to use (1 during fricatives, 0 elsewhere)
+    aspiration_amplitude: np.ndarray  # how much breath noise to send through the formants (1 during HH)
     # The parallel bank's bumps for the hiss (FRICATION), each of shape (n_samples, n_bumps); gains linear
     frication_frequencies: np.ndarray
     frication_bandwidths: np.ndarray
@@ -109,9 +114,10 @@ def formant_targets(
     """The (frequency, bandwidth) list a phoneme starts at and the one it ends at,
     or None for a pause.
 
-    Monophthongs and the consonants in CONSONANT_FORMANTS (W Y L R M N NG S SH)
-    start and end at the same targets. Diphthongs start at one vowel's
-    targets and end at another's (DIPHTHONG_ENDPOINTS).
+    Monophthongs and the consonants in CONSONANT_FORMANTS (W Y L R, the nasals
+    and the fricatives except HH) start and end at the same targets.
+    Diphthongs start at one vowel's targets and end at another's
+    (DIPHTHONG_ENDPOINTS). HH has none of its own; see borrowed_targets.
     """
     if phoneme == "":
         return None
@@ -123,6 +129,23 @@ def formant_targets(
         first, last = DIPHTHONG_ENDPOINTS[phoneme]
         return (VOWEL_FORMANTS[first], VOWEL_FORMANTS[last])
     raise ValueError(f"No formant targets for {phoneme!r} yet")
+
+
+def borrowed_targets(phonemes: list[str], i: int) -> list[tuple[float, float]]:
+    """The formants an aspirate (HH) at position i holds: where the next
+    phoneme starts, since the mouth is already shaped for it ("hat" is a
+    whispered start of AE). With a pause or the end next, it's where the
+    previous phoneme ended instead (a breathy fade out), and with neither, the
+    neutral vowel.
+    """
+    def has_targets(j):
+        return 0 <= j < len(phonemes) and phonemes[j] != "" and phonemes[j] not in ASPIRATES
+
+    if has_targets(i + 1):
+        return formant_targets(phonemes[i + 1])[0]
+    if has_targets(i - 1):
+        return formant_targets(phonemes[i - 1])[1]
+    return VOWEL_FORMANTS[NEUTRAL_VOWEL]
 
 
 def formant_keyframes(
@@ -155,9 +178,12 @@ def formant_keyframes(
     phonemes = [segment.phoneme for segment in segments]
     keyframes = []
     for i, (phoneme, (start, end)) in enumerate(zip(phonemes, bounds)):
-        targets = formant_targets(phoneme)
-        if targets is None: continue
-        first, last = targets
+        if phoneme in ASPIRATES:
+            first = last = borrowed_targets(phonemes, i)
+        else:
+            targets = formant_targets(phoneme)
+            if targets is None: continue
+            first, last = targets
         previous = phonemes[i - 1] if i > 0 else None
         following = phonemes[i + 1] if i + 1 < len(phonemes) else None
         start_inset = min(half_transition(previous, phoneme), (end - start) / 2)
@@ -237,6 +263,22 @@ def noise_keyframes(
         segments,
         bounds,
         lambda p: 1.0 if p in FRICATION else 0.0,
+        NOISE_RAMP_MS,
+        sample_rate,
+    )
+
+
+def aspiration_keyframes(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """Breath noise is on (1) during HH and off (0) elsewhere, fading over
+    NOISE_RAMP_MS where it changes."""
+    return level_keyframes(
+        segments,
+        bounds,
+        lambda p: 1.0 if p in ASPIRATES else 0.0,
         NOISE_RAMP_MS,
         sample_rate,
     )
@@ -329,10 +371,18 @@ def build_tracks(
     """
     if not segments:
         empty = np.zeros(0)
-        n_bumps = len(FRICATION[NEUTRAL_FRICATIVE])
+        no_bumps = np.zeros((0, len(FRICATION[NEUTRAL_FRICATIVE])))
         return ParameterTracks(
-            empty, np.zeros((0, 3)), np.zeros((0, 3)), empty, empty,
-            empty, np.zeros((0, n_bumps)), np.zeros((0, n_bumps)), np.zeros((0, n_bumps)),
+            f0=empty,
+            formant_frequencies=np.zeros((0, 3)),
+            formant_bandwidths=np.zeros((0, 3)),
+            voicing_amplitude=empty,
+            nasal_zero_frequency=empty,
+            noise_amplitude=empty,
+            aspiration_amplitude=empty,
+            frication_frequencies=no_bumps,
+            frication_bandwidths=no_bumps,
+            frication_gains=no_bumps,
         )
     bounds = segment_bounds(segments=segments, sample_rate=sample_rate)
     n_samples = bounds[-1][1]
@@ -343,6 +393,7 @@ def build_tracks(
     voicing = [(pos, [level]) for pos, level in voicing_keyframes(segments, bounds, sample_rate)]
     nasal_zero = [(pos, [hz]) for pos, hz in nasal_zero_keyframes(segments, bounds, sample_rate)]
     noise = [(pos, [level]) for pos, level in noise_keyframes(segments, bounds, sample_rate)]
+    aspiration = [(pos, [level]) for pos, level in aspiration_keyframes(segments, bounds, sample_rate)]
     frication = interpolate(frication_keyframes(segments, bounds, sample_rate), n_samples)
     n_bumps = frication.shape[1] // 3
 
@@ -353,6 +404,7 @@ def build_tracks(
         voicing_amplitude=interpolate(voicing, n_samples)[:, 0],
         nasal_zero_frequency=interpolate(nasal_zero, n_samples)[:, 0],
         noise_amplitude=interpolate(noise, n_samples)[:, 0],
+        aspiration_amplitude=interpolate(aspiration, n_samples)[:, 0],
         frication_frequencies=frication[:, :n_bumps],
         frication_bandwidths=frication[:, n_bumps : 2 * n_bumps],
         frication_gains=frication[:, 2 * n_bumps :],

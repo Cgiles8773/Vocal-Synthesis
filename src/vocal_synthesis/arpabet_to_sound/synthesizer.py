@@ -25,16 +25,38 @@ NOISE_SEED = 0
 # Scales the noise to roughly the vowels' level: a 0 dB frication bump 1200 Hz wide comes out about as loud
 # as AA. To make one fricative louder or quieter, change its gains in FRICATION (phoneme_targets.py).
 NOISE_LEVEL = 0.06
+# Scales the breath noise of HH, which goes through the formants (the cascade) like the voice does, rather
+# than through the parallel bank.
+ASPIRATION_LEVEL = 0.002
+# In voiced fricatives (Z ZH V DH), the hiss drops by this fraction while the vocal folds are closed, since
+# there's less air flowing to make it. That pulsing at the pitch is what makes the buzz and the hiss sound
+# like one sound rather than two at once (Klatt 1980 uses 50%).
+VOICED_NOISE_DIP = 0.5
+
+# The fraction of each pitch period the vocal folds are open (see glottal_source).
+OPEN_QUOTIENT = 0.6
 
 # Fade in/out length. Starting or stopping a waveform abruptly makes an audible click.
 FADE_SECONDS = 0.01
+
+
+def glottal_phase(
+    f0: float | np.ndarray, n_samples: int, sample_rate: int = SAMPLE_RATE
+) -> np.ndarray:
+    """Where each sample falls within its pitch period, running 0 -> 1 over each one.
+
+    Accumulating the phase (rather than computing n * f0 / sr) keeps the pulses
+    evenly spaced when f0 changes over time.
+    """
+    f0 = np.broadcast_to(np.asarray(f0, dtype=float), (n_samples,))
+    return np.cumsum(f0 / sample_rate) % 1.0
 
 
 def glottal_source(
     f0: float | np.ndarray,
     n_samples: int,
     sample_rate: int = SAMPLE_RATE,
-    open_quotient: float = 0.6,
+    open_quotient: float = OPEN_QUOTIENT,
     speed_quotient: float = 2.0,
 ) -> np.ndarray:
     """Voiced excitation: a train of Rosenberg glottal pulses at pitch f0 (Hz),
@@ -46,10 +68,7 @@ def glottal_source(
       - closing: airflow falls, faster than it rose (speed_quotient = rise / fall)
       - closed:  no airflow for the rest of the period (open_quotient = open / period)
     """
-    f0 = np.broadcast_to(np.asarray(f0, dtype=float), (n_samples,))
-    # Phase runs 0 -> 1 over each pitch period. Accumulating it (rather than computing n * f0 / sr) keeps
-    # the pulses evenly spaced when f0 changes over time.
-    phase = np.cumsum(f0 / sample_rate) % 1.0
+    phase = glottal_phase(f0, n_samples, sample_rate)
 
     rise = open_quotient * speed_quotient / (1 + speed_quotient)
     fall = open_quotient - rise
@@ -234,12 +253,19 @@ def synthesize_vowel(
 def synthesize_tracks(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     """Synthesize from parameter tracks: like synthesize_vowel, but every control can change from sample to sample.
 
-    Two sources, each through its own filters, added at the end:
-      - voiced: glottal pulses -> nasal pole-zero pair -> formant cascade (vowels, nasals, liquids, glides)
-      - noise:  hiss -> parallel bank (fricatives)
+    Two paths, each through its own filters, added at the end:
+      - cascade:  glottal pulses (vowels, nasals, liquids, glides, voiced fricatives) plus breath noise
+                  (HH) -> nasal pole-zero pair -> formants
+      - parallel: hiss (fricatives) -> parallel bank
+    Both kinds of noise come from one seeded noise source.
     """
     n_samples = len(tracks.f0)
+    # Only generated when some noise is used; otherwise it would all be multiplied by 0.
+    uses_noise = tracks.noise_amplitude.any() or tracks.aspiration_amplitude.any()
+    noise = np.random.default_rng(NOISE_SEED).standard_normal(n_samples) if uses_noise else np.zeros(n_samples)
+
     signal = glottal_source(tracks.f0, n_samples, sample_rate) * tracks.voicing_amplitude
+    signal = signal + noise * ASPIRATION_LEVEL * tracks.aspiration_amplitude
     # The nasal pole-zero pair: no effect except during nasals, when the zero moves away from the pole.
     signal = resonator(signal, NASAL_POLE_HZ, NASAL_BANDWIDTH, sample_rate)
     signal = antiresonator(signal, tracks.nasal_zero_frequency, NASAL_BANDWIDTH, sample_rate)
@@ -251,8 +277,16 @@ def synthesize_tracks(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
 
     # Skipped when nothing is a fricative: the resonator loop is slow, and the result would be silence.
     if tracks.noise_amplitude.any():
-        noise = np.random.default_rng(NOISE_SEED).standard_normal(n_samples)
-        noise *= NOISE_LEVEL * tracks.noise_amplitude
-        signal = signal + parallel_bank(noise, tracks.frication_frequencies,
+        hiss = noise * NOISE_LEVEL * tracks.noise_amplitude * voiced_noise_envelope(tracks, sample_rate)
+        signal = signal + parallel_bank(hiss, tracks.frication_frequencies,
                                         tracks.frication_bandwidths, tracks.frication_gains, sample_rate)
     return normalize(fade(signal, sample_rate))
+
+
+def voiced_noise_envelope(tracks, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """Multiplies the hiss: 1 - VOICED_NOISE_DIP while the vocal folds are
+    closed during voicing, 1 otherwise. Unvoiced fricatives have no voicing,
+    so their hiss is untouched.
+    """
+    closed = glottal_phase(tracks.f0, len(tracks.f0), sample_rate) >= OPEN_QUOTIENT
+    return np.where(closed & (tracks.voicing_amplitude > 0), 1 - VOICED_NOISE_DIP, 1.0)

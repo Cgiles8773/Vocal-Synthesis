@@ -9,6 +9,12 @@ NASALS = {"M", "N", "NG"}
 LIQUIDS = {"L", "R"}
 GLIDES = {"W", "Y"}
 FRICATIVES = {"DH", "F", "HH", "S", "SH", "TH", "V", "Z", "ZH"}
+# The vocal folds vibrate during these while the hiss plays: Z is a voiced S, ZH a voiced SH, V a voiced F,
+# DH a voiced TH.
+VOICED_FRICATIVES = {"DH", "V", "Z", "ZH"}
+# HH is breath through an open mouth that's already shaped for whatever comes next: a whispered start of the
+# next vowel. It has no formant targets of its own; it takes the next phoneme's.
+ASPIRATES = {"HH"}
 STOPS = {"B", "D", "G", "K", "P", "T"}
 AFFRICATES = {"CH", "JH"}
 
@@ -51,8 +57,11 @@ DIPHTHONG_ENDPOINTS: dict[str, tuple[str, str]] = {
 #   - L and R share F1 and F2; R's very low F3 (about 1400 Hz) is what makes it sound like R
 #   - M, N and NG have nearly the same murmur; they're told apart by their F2 (lips M, tongue tip N,
 #     tongue back NG), which the neighboring vowels glide toward
-#   - S and SH are unvoiced, so these formants are never heard during them. They're where the mouth is
-#     shaped, though, so the neighboring vowels glide toward them, which helps tell S from SH
+#   - the fricatives' formants are barely heard during the hiss itself (not at all for the unvoiced ones).
+#     They're where the mouth is shaped, though, so the neighboring vowels glide toward them. For F/TH and
+#     V/DH, whose hiss is nearly the same, that glide is most of the difference: F2 rises less into F and V
+#     (lips) than into TH and DH (tongue between the teeth). The voiced ones have a narrower B1, since the
+#     glottis is mostly closed
 CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
     "W": [(290, 50), (610, 80), (2150, 60)],  # we
     "Y": [(260, 40), (2070, 250), (3020, 500)],  # you
@@ -63,6 +72,12 @@ CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
     "NG": [(480, 40), (1900, 300), (2400, 300)],  # sing
     "S": [(320, 200), (1390, 80), (2530, 200)],  # see
     "SH": [(300, 200), (1840, 100), (2750, 300)],  # she
+    "Z": [(240, 70), (1390, 60), (2530, 180)],  # zoo
+    "ZH": [(300, 60), (1840, 100), (2750, 300)],  # measure
+    "F": [(340, 200), (1100, 120), (2080, 150)],  # fee
+    "V": [(220, 60), (1100, 90), (2080, 120)],  # vee
+    "TH": [(320, 200), (1290, 90), (2540, 200)],  # thin
+    "DH": [(270, 60), (1290, 80), (2540, 170)],  # the
 }
 
 # The hiss of each fricative: noise shaped by a few broad bumps, as (frequency_hz, bandwidth_hz, gain_db).
@@ -76,6 +91,12 @@ CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
 FRICATION: dict[str, list[tuple[float, float, float]]] = {
     "S": [(5000, 1200, -13), (6800, 1500, -11)],
     "SH": [(2700, 600, -1), (4200, 1500, -9)],
+    "Z": [(5000, 1200, -19), (6800, 1500, -17)],
+    "ZH": [(2700, 600, -7), (4200, 1500, -15)],
+    "F": [(3000, 3000, -25), (6000, 3000, -25)],
+    "TH": [(3500, 3000, -27), (6500, 3000, -25)],
+    "V": [(3000, 3000, -31), (6000, 3000, -31)],
+    "DH": [(3500, 3000, -33), (6500, 3000, -31)],
 }
 
 # Where the nasal zero (an antiresonance: a dip in the spectrum, see synthesizer.antiresonator) moves during
