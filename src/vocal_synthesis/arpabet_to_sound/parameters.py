@@ -6,7 +6,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from .phoneme_targets import (
+    AFFRICATES,
     ASPIRATES,
+    BURSTS,
     CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
     FRICATION,
@@ -14,10 +16,13 @@ from .phoneme_targets import (
     LIQUIDS,
     NASAL_ZERO_HZ,
     NASALS,
+    STOPS,
     VOICED_FRICATIVES,
+    VOICED_STOPS,
     VOWEL_FORMANTS,
 )
 from .prosody import UNVOICED, Segment
+from .stops import ASPIRATION, burst_stop, expand_stops, is_release
 from .synthesizer import NASAL_POLE_HZ, SAMPLE_RATE
 
 # How long the formants take to glide from one phoneme's targets to the next. Half the transition sits on
@@ -39,6 +44,9 @@ CONSONANT_VOICING = {
     **{phoneme: 0.6 for phoneme in GLIDES},
     # The narrow gap holds back the air, so the folds vibrate weakly; mostly a low buzz under the hiss.
     **{phoneme: 0.3 for phoneme in VOICED_FRICATIVES},
+    # The closure of B D G (and JH): the mouth is sealed, so only a faint, low buzz gets through the walls of
+    # the throat (the "voice bar"). It's what tells B from P during the closure.
+    **{phoneme: 0.1 for phoneme in VOICED_STOPS | {"JH"}},
 }
 # How long the nasal zero takes to move at the edges of M, N and NG. The soft palate moves quickly, and the
 # abrupt change in sound is part of what makes a nasal recognizable.
@@ -46,6 +54,12 @@ NASAL_RAMP_MS = 20
 # How long the hiss takes to fade in or out at the edges of a fricative. Longer than VOICING_RAMP_MS, so
 # the voicing of a neighboring vowel and the hiss overlap slightly instead of leaving a gap.
 NOISE_RAMP_MS = 20
+# How long the noise takes to start or stop at a stop's release: the pop of a burst, and the hiss of CH and
+# JH, start suddenly, and that suddenness is part of what's heard (CH vs SH). Just long enough not to click.
+RELEASE_RAMP_MS = 1
+# Breath noise level after P T K, relative to HH (1.0). The formants are wide and moving at the release, which
+# lets less of the noise through, so it needs a boost to come out about as loud as HH (about -18 dB vs AA).
+STOP_ASPIRATION_LEVEL = 2.0
 # Pitch used when no segment has pitch targets (a hand-built segment list, or only pauses).
 DEFAULT_F0 = 120.0
 # Formants used when no segment has formant targets (only pauses). Unheard, since voicing is 0 throughout,
@@ -68,7 +82,7 @@ class ParameterTracks:
     voicing_amplitude: np.ndarray  # how much glottal source to use (0 for silence)
     nasal_zero_frequency: np.ndarray  # NASAL_POLE_HZ (no effect) except during nasals
     noise_amplitude: np.ndarray  # how much hiss to use (1 during fricatives, 0 elsewhere)
-    aspiration_amplitude: np.ndarray  # how much breath noise to send through the formants (1 during HH)
+    aspiration_amplitude: np.ndarray  # how much breath noise to send through the formants (HH, after P T K)
     # The parallel bank's bumps for the hiss (FRICATION), each of shape (n_samples, n_bumps); gains linear
     frication_frequencies: np.ndarray
     frication_bandwidths: np.ndarray
@@ -139,7 +153,12 @@ def borrowed_targets(phonemes: list[str], i: int) -> list[tuple[float, float]]:
     neutral vowel.
     """
     def has_targets(j):
-        return 0 <= j < len(phonemes) and phonemes[j] != "" and phonemes[j] not in ASPIRATES
+        return (
+            0 <= j < len(phonemes)
+            and phonemes[j] != ""
+            and phonemes[j] not in ASPIRATES
+            and not is_release(phonemes[j])
+        )
 
     if has_targets(i + 1):
         return formant_targets(phonemes[i + 1])[0]
@@ -164,6 +183,12 @@ def formant_keyframes(
     of a segment, so a short segment's keyframes meet in its middle instead of
     overlapping.
 
+    A closure (stops and affricates; see stops.py) holds its targets right up to
+    its edges instead, so the formants reach the stop's place as the mouth
+    closes and leave it as it opens, while the sound is on. The burst and
+    aspiration after it get no keyframes, so the formants glide through them
+    into the next phoneme.
+
     Worked example, AA (200 ms) then IY (200 ms) at 16 kHz, 40 ms transition:
         AA spans samples 0-3200, IY spans 3200-6400, half = 320
         keyframes: (320, AA) (2880, AA) (3520, IY) (6080, IY)
@@ -178,6 +203,8 @@ def formant_keyframes(
     phonemes = [segment.phoneme for segment in segments]
     keyframes = []
     for i, (phoneme, (start, end)) in enumerate(zip(phonemes, bounds)):
+        if is_release(phoneme):
+            continue
         if phoneme in ASPIRATES:
             first = last = borrowed_targets(phonemes, i)
         else:
@@ -186,8 +213,11 @@ def formant_keyframes(
             first, last = targets
         previous = phonemes[i - 1] if i > 0 else None
         following = phonemes[i + 1] if i + 1 < len(phonemes) else None
-        start_inset = min(half_transition(previous, phoneme), (end - start) / 2)
-        end_inset = min(half_transition(phoneme, following), (end - start) / 2)
+        if phoneme in STOPS or phoneme in AFFRICATES:
+            start_inset = end_inset = 0
+        else:
+            start_inset = min(half_transition(previous, phoneme), (end - start) / 2)
+            end_inset = min(half_transition(phoneme, following), (end - start) / 2)
         keyframes.append((start + start_inset, flatten(first)))
         keyframes.append((end - end_inset, flatten(last)))
     if not keyframes:
@@ -195,27 +225,63 @@ def formant_keyframes(
     return keyframes
 
 
+def edge_insets(
+    segments: list[Segment],
+    bounds: list[tuple[int, int]],
+    ramp_ms,
+    sample_rate: int = SAMPLE_RATE,
+) -> list[tuple[float, float]]:
+    """How far inside each segment's start and end (in samples) its keyframes
+    sit: half the ramp at that boundary, but never more than half the segment.
+
+    ramp_ms is one length for every boundary, or a function giving each
+    phoneme's ramp; then a boundary uses the shorter of its two neighbors'
+    ramps, so a sudden event (a burst) stays sudden next to anything.
+    """
+    ramp_of = ramp_ms if callable(ramp_ms) else (lambda _: ramp_ms)
+
+    def half_ramp(a, b):
+        return min(ramp_of(p) for p in (a, b) if p is not None) / 2 / 1000 * sample_rate
+
+    phonemes = [segment.phoneme for segment in segments]
+    insets = []
+    for i, (start, end) in enumerate(bounds):
+        previous = phonemes[i - 1] if i > 0 else None
+        following = phonemes[i + 1] if i + 1 < len(phonemes) else None
+        half = (end - start) / 2
+        insets.append((min(half_ramp(previous, phonemes[i]), half), min(half_ramp(phonemes[i], following), half)))
+    return insets
+
+
 def level_keyframes(
     segments: list[Segment],
     bounds: list[tuple[int, int]],
     level_of,
-    ramp_ms: float,
+    ramp_ms,
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
     """A value that's constant within each segment (level_of(phoneme)) and
-    ramps over ramp_ms where it changes.
+    ramps over ramp_ms where it changes (see edge_insets).
 
     Neighbors with the same level give the same value, so nothing changes
     between them; only a change of level produces a ramp.
     """
-    ramp = ramp_ms / 1000 * sample_rate
     keyframes = []
-    for segment, (start, end) in zip(segments, bounds):
+    insets = edge_insets(segments, bounds, ramp_ms, sample_rate)
+    for segment, (start, end), (start_inset, end_inset) in zip(segments, bounds, insets):
         level = level_of(segment.phoneme)
-        inset = min(ramp / 2, (end - start) / 2)
-        keyframes.append((start + inset, level))
-        keyframes.append((end - inset, level))
+        keyframes.append((start + start_inset, level))
+        keyframes.append((end - end_inset, level))
     return keyframes
+
+
+def noise_ramp_ms(phoneme: str) -> float:
+    """How fast the noise (hiss, bursts, aspiration) can change at this
+    phoneme's edges: RELEASE_RAMP_MS for closures and bursts, so a release
+    starts suddenly, and NOISE_RAMP_MS for everything else."""
+    if phoneme in STOPS or phoneme in AFFRICATES or burst_stop(phoneme) is not None:
+        return RELEASE_RAMP_MS
+    return NOISE_RAMP_MS
 
 
 def voicing_keyframes(
@@ -223,13 +289,19 @@ def voicing_keyframes(
     bounds: list[tuple[int, int]],
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
-    """Voicing is 0 inside pauses and unvoiced consonants (S, SH...),
-    CONSONANT_VOICING inside nasals, liquids and glides, and 1 inside vowels,
-    ramping over VOICING_RAMP_MS where it changes.
+    """Voicing is 0 inside pauses and unvoiced consonants (S, SH, the closure
+    of P T K...), CONSONANT_VOICING inside the voiced consonants, and 1 inside
+    vowels, ramping over VOICING_RAMP_MS where it changes.
+
+    A burst keeps its stop's voicing (a faint buzz for B D G); aspiration has
+    none, since it's the breath before voicing starts.
     """
 
     def level_of(phoneme):
-        if phoneme == "" or phoneme in UNVOICED:
+        stop = burst_stop(phoneme)
+        if stop is not None:
+            phoneme = stop
+        if phoneme in ("", ASPIRATION) or phoneme in UNVOICED:
             return 0.0
         return CONSONANT_VOICING.get(phoneme, 1.0)
 
@@ -257,13 +329,13 @@ def noise_keyframes(
     bounds: list[tuple[int, int]],
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
-    """The hiss is on (1) during fricatives and off (0) elsewhere, fading over
-    NOISE_RAMP_MS where it changes."""
+    """The hiss is on (1) during fricatives and bursts and off (0) elsewhere,
+    fading where it changes (noise_ramp_ms)."""
     return level_keyframes(
         segments,
         bounds,
-        lambda p: 1.0 if p in FRICATION else 0.0,
-        NOISE_RAMP_MS,
+        lambda p: 1.0 if p in FRICATION or burst_stop(p) is not None else 0.0,
+        noise_ramp_ms,
         sample_rate,
     )
 
@@ -273,13 +345,14 @@ def aspiration_keyframes(
     bounds: list[tuple[int, int]],
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
-    """Breath noise is on (1) during HH and off (0) elsewhere, fading over
-    NOISE_RAMP_MS where it changes."""
+    """Breath noise is on during HH (1) and the aspiration of P T K
+    (STOP_ASPIRATION_LEVEL), and off (0) elsewhere, fading where it changes (noise_ramp_ms: aspiration starts
+    suddenly after a burst, and fades into the vowel)."""
     return level_keyframes(
         segments,
         bounds,
-        lambda p: 1.0 if p in ASPIRATES else 0.0,
-        NOISE_RAMP_MS,
+        lambda p: 1.0 if p in ASPIRATES else STOP_ASPIRATION_LEVEL if p == ASPIRATION else 0.0,
+        noise_ramp_ms,
         sample_rate,
     )
 
@@ -289,32 +362,34 @@ def frication_keyframes(
     bounds: list[tuple[int, int]],
     sample_rate: int = SAMPLE_RATE,
 ) -> list[Keyframe]:
-    """Each fricative's bumps (FRICATION), held through the segment. Values are
-    flattened [frequencies..., bandwidths..., gains...], with gains converted
-    from dB to linear.
+    """Each fricative's or burst's bumps (FRICATION, BURSTS), held through the
+    segment. Values are flattened [frequencies..., bandwidths..., gains...],
+    with gains converted from dB to linear.
 
     Like formant_keyframes, other segments get no keyframes, so the bumps glide
     straight across them, unheard since the noise is off there. Keyframes sit
-    NOISE_RAMP_MS / 2 inside each fricative, so two fricatives in a row (S SH)
-    change over while the noise is ramping, never on the same sample.
+    where the noise ramp at each edge is half done (edge_insets), so two
+    fricatives in a row (S SH) change over while the noise is ramping, never on
+    the same sample, and a sudden release has its own bumps from the start.
     """
-    ramp = NOISE_RAMP_MS / 1000 * sample_rate
     keyframes = []
-    for segment, (start, end) in zip(segments, bounds):
-        if segment.phoneme not in FRICATION:
+    insets = edge_insets(segments, bounds, noise_ramp_ms, sample_rate)
+    for segment, (start, end), (start_inset, end_inset) in zip(segments, bounds, insets):
+        if segment.phoneme not in FRICATION and burst_stop(segment.phoneme) is None:
             continue
         values = frication_values(segment.phoneme)
-        inset = min(ramp / 2, (end - start) / 2)
-        keyframes.append((start + inset, values))
-        keyframes.append((end - inset, values))
+        keyframes.append((start + start_inset, values))
+        keyframes.append((end - end_inset, values))
     if not keyframes:
         keyframes = [(0, frication_values(NEUTRAL_FRICATIVE))]
     return keyframes
 
 
 def frication_values(phoneme: str) -> list[float]:
-    """FRICATION[phoneme] flattened to [frequencies..., bandwidths..., linear gains...]."""
-    bumps = FRICATION[phoneme]
+    """FRICATION[phoneme], or BURSTS[stop] for a burst, flattened to
+    [frequencies..., bandwidths..., linear gains...]."""
+    stop = burst_stop(phoneme)
+    bumps = BURSTS[stop] if stop is not None else FRICATION[phoneme]
     return (
         [frequency for frequency, _, _ in bumps]
         + [bandwidth for _, bandwidth, _ in bumps]
@@ -368,7 +443,11 @@ def build_tracks(
     This is where speech becomes intelligible: listeners recognize consonants
     mostly from how the formants move into and out of them, not from the steady
     parts.
+
+    Stops and affricates are first split into closure, burst and aspiration
+    (stops.expand_stops), and each part is treated as a segment of its own.
     """
+    segments = expand_stops(segments)
     if not segments:
         empty = np.zeros(0)
         no_bumps = np.zeros((0, len(FRICATION[NEUTRAL_FRICATIVE])))

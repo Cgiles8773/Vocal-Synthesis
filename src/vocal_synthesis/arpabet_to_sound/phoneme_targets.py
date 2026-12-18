@@ -16,7 +16,12 @@ VOICED_FRICATIVES = {"DH", "V", "Z", "ZH"}
 # next vowel. It has no formant targets of its own; it takes the next phoneme's.
 ASPIRATES = {"HH"}
 STOPS = {"B", "D", "G", "K", "P", "T"}
+# The vocal folds keep buzzing faintly while these are closed (a "voice bar"): B is a voiced P, D a voiced T,
+# G a voiced K.
+VOICED_STOPS = {"B", "D", "G"}
 AFFRICATES = {"CH", "JH"}
+# An affricate is a stop released into a fricative: CH is a closure then SH, JH a closure then ZH.
+AFFRICATE_RELEASES = {"CH": "SH", "JH": "ZH"}
 
 # (frequency_hz, bandwidth_hz) for F1, F2 and F3.
 # F1 jaw (up = open), F2 tongue (up = forward), F3 drops for R and ER
@@ -78,6 +83,35 @@ CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
     "V": [(220, 60), (1100, 90), (2080, 120)],  # vee
     "TH": [(320, 200), (1290, 90), (2540, 200)],  # thin
     "DH": [(270, 60), (1290, 80), (2540, 170)],  # the
+    # Stops: where the formants are at the moment of release (the "locus"). The vowel after glides away from
+    # here, and that glide is most of what tells P, T and K apart: the lips (P B) pull every formant down,
+    # the tongue tip (T D) pulls F2 toward about 1600-1800 Hz, the tongue back (K G) brings F2 and F3
+    # together. K and G really move with the vowel (further forward before IY than before UW); these are
+    # middle values. Unvoiced ones have a wider B1, since the glottis is open.
+    "P": [(400, 300), (1100, 150), (2150, 220)],  # pea
+    "B": [(200, 60), (1100, 90), (2150, 130)],  # bee
+    "T": [(400, 300), (1600, 120), (2600, 250)],  # tea
+    "D": [(200, 60), (1600, 100), (2600, 170)],  # dee
+    "K": [(350, 200), (1950, 140), (2400, 220)],  # key
+    "G": [(250, 60), (1950, 150), (2400, 280)],  # go
+    # Affricates: their closure is shaped like the fricative they release into.
+    "CH": [(300, 200), (1840, 100), (2750, 300)],  # cheese
+    "JH": [(300, 60), (1840, 100), (2750, 300)],  # judge
+}
+
+# The burst: the pop of noise as a stop's closure is released, as bumps in the same format as FRICATION.
+# Where the noise sits depends on where the closure was:
+#   - lips (P B): weak and spread out, a little stronger low down
+#   - tongue tip (T D): strong and high, like a short, lower S
+#   - tongue back (K G): strong, and gathered into one bump in the middle (about 2-3 kHz)
+# The voiced ones are 6 dB quieter, as for the fricatives. Tune by ear.
+BURSTS: dict[str, list[tuple[float, float, float]]] = {
+    "P": [(1200, 1500, -6), (3500, 3000, -18)],
+    "B": [(1200, 1500, -12), (3500, 3000, -24)],
+    "T": [(3800, 1500, -8), (5500, 2000, -8)],
+    "D": [(3800, 1500, -14), (5500, 2000, -14)],
+    "K": [(2400, 500, 2), (3500, 1500, -10)],
+    "G": [(2400, 500, -4), (3500, 1500, -16)],
 }
 
 # The hiss of each fricative: noise shaped by a few broad bumps, as (frequency_hz, bandwidth_hz, gain_db).

@@ -92,7 +92,8 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
 | `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Done (duration table, pre-pause lengthening, declination) |
-| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Vowels, diphthongs, nasals, liquids, glides, fricatives |
+| `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Every phoneme: vowels, diphthongs, nasals, liquids, glides, fricatives, stops (formants and bursts), affricates |
+| `stops.py` | Split each stop into closure, burst and aspiration, and each affricate into closure and fricative | `list[Segment]` | `list[Segment]` | Done (milestone 7) |
 | `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Voicing, formants, nasal zero, hiss and frication bumps, breath noise (HH) |
 | `synthesizer.py` | Source plus resonators | parameters | float samples | Voice and breath noise through the cascade (with nasal pole-zero pair); hiss through a parallel bank |
 | `audio.py` | Write WAV files, play sound | float samples | file / speakers | Done |
@@ -190,14 +191,45 @@ All fricatives except HH also have formant targets (approximately Klatt's), neve
 
 **Done when:** S/SH/Z/ZH are recognizable in context (e.g. "Miss Shaw saw me", "measures"), HH sounds like a breathy start to its vowel, and F/TH/V/DH are at least heard as soft fricatives. Don't sink much time into telling F from TH or V from DH: listeners often can't, even in real speech.
 
-### Milestone 7: Stops and affricates (P T K B D G, CH JH)
-The hardest class. A stop is a short sequence:
-1. **Closure:** silence (or near-silent voicing for B D G), 50-70 ms
-2. **Burst:** a few ms of noise when the lips/tongue release
-3. **Aspiration** (P T K before a stressed vowel): noise through the following vowel's formants
-4. **Transitions** into the next vowel. Lips (P, B) pull formants down; the tongue tip (T, D) pulls F2 toward ~1800 Hz; the tongue back (K, G) brings F2 and F3 together.
+### Milestone 7: Stops and affricates (P T K B D G, CH JH) (implemented; confirm by ear)
+```
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AA P AA . AA T AA . AA K AA ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "AA B AA . AA D AA . AA G AA ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "P AY . S P AY ."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "SH IY Z . CH IY Z ."
+python -m vocal_synthesis.arpabet_to_sound --text "Peter picked a peck of pickled peppers."
+python -m vocal_synthesis.arpabet_to_sound --text "Did Bob get the cheese and jam?"
+```
+**As built.** A stop isn't one steady sound but a short sequence of events, so a new step, `expand_stops` in `stops.py`, splits each stop into parts before the parameter tracks are built. After that, each part is treated like any other segment:
 
-**Affricates** are a stop followed by a fricative: CH ≈ T + SH, JH ≈ D + ZH.
+1. **Closure** (keeps the stop's name, e.g. `T`): the mouth is sealed. Silence for P T K. For B D G the vocal folds keep buzzing faintly (the "voice bar", voicing 0.1, about 22 dB below a vowel), which is what tells B from P during the closure.
+2. **Burst** (`T:burst`, 5 ms): the seal opens and the trapped air pops out. The pop's spectrum depends on where the seal was (`BURSTS` in `phoneme_targets.py`):
+   - lips (P B): weakest, low and spread out
+   - tongue tip (T D): strong and high, like a very short S
+   - tongue back (K G): strong, gathered around 2-3 kHz
+
+   The noise starts within 1 ms (`RELEASE_RAMP_MS`), where a fricative's fades in over 20 ms.
+3. **Aspiration** (P T K only, 45 ms): breath noise before the voice starts, sent through the formants the same way as HH. It's the puff of air you feel on your hand saying "pie" but not "spy". P T K are aspirated before a vowel, L, R, W or Y, but not after S, and not before a pause or another consonant.
+
+**Transitions:** each stop has formant targets (the locus) that it holds right up to the release; after the release, the formants glide into the vowel. For P T K most of that glide happens during the aspiration. The direction of the glide is the main cue for which stop it was: lips pull every formant down, the tongue tip pulls F2 toward about 1600 Hz, and the tongue back brings F2 and F3 together.
+
+**Affricates:** CH is a closure followed by SH, and JH a closure (with voice bar) followed by ZH, each half and half. What makes CH not SH is the silence before it and how suddenly the hiss starts.
+
+**Durations** are totals, which `expand_stops` splits up: P T K 100 ms (50 closure, 5 burst, 45 aspiration), B D G 75 ms, CH 100 ms, JH 80 ms.
+
+**To tune by ear:**
+- each burst's spectrum and loudness: `BURSTS` in `phoneme_targets.py`
+- the formant loci (where the transitions start): `CONSONANT_FORMANTS` in `phoneme_targets.py`
+- how long aspiration lasts: `ASPIRATION_MS` in `stops.py`; how loud: `STOP_ASPIRATION_LEVEL` in `parameters.py`
+- the voice bar: `CONSONANT_VOICING` in `parameters.py`
+- the split of an affricate: `AFFRICATE_FRICATION` in `stops.py`
+
+**Known simplifications:**
+- K and G have one locus, but real ones move with the vowel: further forward before IY ("key") than before UW ("coo").
+- Word-final stops are always released, where real speech often leaves them unreleased ("stop" ends with the lips just closing).
+- Without stress (milestone 8), every P T K before a vowel is fully aspirated, even in unstressed syllables, where it's normally weaker ("pepper": the second P barely is).
+
+**Done when:** the six stops are recognizable between vowels ("AA _ AA"), "pie" and "spy" differ in the way you'd expect, and CH, JH, SH and ZH are distinct.
 
 ### Milestone 8: Wire it up and refine
 - Call `arpabet_to_sound()` and `play()` from `vocal_synthesis.__main__.main()`.

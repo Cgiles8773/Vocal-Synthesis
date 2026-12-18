@@ -10,7 +10,6 @@ Each sentence goes through two passes, because pitch depends on timing:
 from dataclasses import dataclass, field
 
 from .phoneme_targets import (
-    AFFRICATES,
     DIPHTHONGS,
     FRICATIVES,
     GLIDES,
@@ -19,6 +18,7 @@ from .phoneme_targets import (
     NASALS,
     STOPS,
     VOICED_FRICATIVES,
+    VOICED_STOPS,
 )
 
 
@@ -55,8 +55,12 @@ CLASS_DURATION_MS = [
     (GLIDES, 60),  # a quick glide into the next vowel
     (FRICATIVES - VOICED_FRICATIVES, 90),
     (VOICED_FRICATIVES, 70),  # the voiced ones are shorter, as in real speech
-    (STOPS, 100),  # mostly the closure; milestone 7 splits it into closure, burst and aspiration
-    (AFFRICATES, 100),
+    # Each stop or affricate's total; stops.py splits it into closure, burst and aspiration. P T K's include
+    # about 50 ms of release before the vowel, which is why they're longer.
+    (STOPS - VOICED_STOPS, 100),
+    (VOICED_STOPS, 75),
+    ({"CH"}, 100),
+    ({"JH"}, 80),
 ]
 DURATION_MS = {phoneme: ms for phonemes, ms in CLASS_DURATION_MS for phoneme in phonemes}
 

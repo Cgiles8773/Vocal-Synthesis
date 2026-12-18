@@ -25,6 +25,7 @@ from vocal_synthesis.arpabet_to_sound.audio import (
 from vocal_synthesis.arpabet_to_sound.parameters import (
     CONSONANT_VOICING,
     DEFAULT_F0,
+    STOP_ASPIRATION_LEVEL,
     aspiration_keyframes,
     borrowed_targets,
     build_tracks,
@@ -40,13 +41,17 @@ from vocal_synthesis.arpabet_to_sound.parameters import (
     voicing_keyframes,
 )
 from vocal_synthesis.arpabet_to_sound.phoneme_targets import (
+    AFFRICATES,
     ASPIRATES,
+    BURSTS,
     CONSONANT_FORMANTS,
     DIPHTHONG_ENDPOINTS,
     FRICATION,
     FRICATIVES,
     NASAL_ZERO_HZ,
+    STOPS,
     VOICED_FRICATIVES,
+    VOICED_STOPS,
     VOWEL_FORMANTS,
 )
 from vocal_synthesis.arpabet_to_sound.prosody import (
@@ -61,6 +66,16 @@ from vocal_synthesis.arpabet_to_sound.prosody import (
     assign_pitch,
     assign_prosody,
     split_sentences,
+)
+from vocal_synthesis.arpabet_to_sound.stops import (
+    ASPIRATION,
+    ASPIRATION_MS,
+    BURST_MS,
+    burst_label,
+    burst_stop,
+    expand_stops,
+    is_release,
+    split_segment,
 )
 from vocal_synthesis.arpabet_to_sound.synthesizer import (
     NASAL_POLE_HZ,
@@ -213,6 +228,72 @@ def test_unknown_vowel_raises():
         synthesize_vowel("ZZ")
 
 
+# --- stops ---
+
+
+def labels(segments):
+    return [segment.phoneme for segment in segments]
+
+
+def test_burst_labels():
+    assert burst_label("T") == "T:burst" and burst_stop("T:burst") == "T"
+    assert burst_stop("T") is None and burst_stop(ASPIRATION) is None
+    assert is_release("T:burst") and is_release(ASPIRATION)
+    assert not is_release("T") and not is_release("") and not is_release("HH")
+
+
+def test_aspirated_stop_is_closure_burst_and_aspiration():
+    expanded = expand_stops([Segment("T", 100), Segment("AA", 200)])
+    assert labels(expanded) == ["T", "T:burst", ASPIRATION, "AA"]
+    assert [s.duration_ms for s in expanded[:3]] == [100 - BURST_MS - ASPIRATION_MS, BURST_MS, ASPIRATION_MS]
+
+
+@pytest.mark.parametrize("phonemes, stop", [
+    (["S", "T", "AA"], "T"),  # after S ("stop")
+    (["AA", "T", ""], "T"),  # before a pause
+    (["AA", "T"], "T"),  # at the end
+    (["AA", "K", "T", "AA"], "K"),  # before another stop ("act")
+    (["D", "AA"], "D"),  # voiced
+])
+def test_unaspirated_stops_are_closure_and_burst(phonemes, stop):
+    expanded = labels(expand_stops([Segment(p, 100) for p in phonemes]))
+    burst = expanded.index(burst_label(stop))
+    assert expanded[burst - 1] == stop
+    assert expanded[burst + 1 :][:1] != [ASPIRATION]
+
+
+def test_stops_before_liquids_and_glides_are_aspirated():
+    for following in ["L", "R", "W"]:
+        assert ASPIRATION in labels(expand_stops([Segment("P", 100), Segment(following, 70)]))
+
+
+def test_affricates_are_closure_then_fricative():
+    expanded = expand_stops([Segment("CH", 100), Segment("JH", 80)])
+    assert labels(expanded) == ["CH", "SH", "JH", "ZH"]
+    assert [s.duration_ms for s in expanded] == [50, 50, 40, 40]
+
+
+def test_expansion_keeps_every_duration():
+    segments = assign_prosody("P IY T ER | P IH K T | AH | CH IY Z | JH AE M .".split())
+    expanded = expand_stops(segments)
+    assert sum(s.duration_ms for s in expanded) == pytest.approx(sum(s.duration_ms for s in segments))
+    assert len(expanded) > len(segments)
+    assert expand_stops([]) == []
+
+
+def test_short_stops_keep_some_closure():
+    closure, burst, aspiration = expand_stops([Segment("T", 20), Segment("AA", 100)])[:3]
+    assert closure.duration_ms > 0 and burst.duration_ms > 0 and aspiration.duration_ms > 0
+    assert closure.duration_ms + burst.duration_ms + aspiration.duration_ms == 20
+
+
+def test_split_segment_moves_pitch_targets_into_their_part():
+    segment = Segment("D", 100, [(10.0, 130.0), (80.0, 120.0), (100.0, 110.0)])
+    closure, burst = split_segment(segment, [("D", 70), ("D:burst", 30)])
+    assert closure.pitch_targets == [(10.0, 130.0)]
+    assert burst.pitch_targets == [(10.0, 120.0), (30.0, 110.0)]  # the target at the very end stays too
+
+
 # --- parameter tracks ---
 
 AA_F = [f for f, _ in VOWEL_FORMANTS["AA"]]
@@ -264,9 +345,31 @@ def test_targets_are_sane(phoneme):
     assert all(b >= 40 for _, b in targets)
 
 
-def test_consonants_with_targets_so_far():
-    # Milestone 5 (W Y L R M N NG) and milestone 6 (the fricatives, except HH, which borrows its targets).
-    assert set(CONSONANT_FORMANTS) == {"W", "Y", "L", "R", "M", "N", "NG"} | (FRICATIVES - ASPIRATES)
+def test_every_consonant_but_hh_has_targets():
+    # HH borrows its targets from its neighbors (borrowed_targets).
+    consonants = {"W", "Y", "L", "R", "M", "N", "NG"} | FRICATIVES | STOPS | AFFRICATES
+    assert set(CONSONANT_FORMANTS) == consonants - ASPIRATES
+
+
+def test_stop_loci_have_their_defining_features():
+    f2 = {p: CONSONANT_FORMANTS[p][1][0] for p in STOPS}
+    f3 = {p: CONSONANT_FORMANTS[p][2][0] for p in STOPS}
+    for labial, alveolar, velar in [("P", "T", "K"), ("B", "D", "G")]:
+        assert f2[labial] < f2[alveolar] < f2[velar]  # lips pull F2 down, the tongue back up
+        assert f3[velar] - f2[velar] < f3[alveolar] - f2[alveolar]  # velars bring F2 and F3 together
+
+
+@pytest.mark.parametrize("stop", sorted(STOPS))
+def test_burst_bumps_are_sane(stop):
+    bumps = BURSTS[stop]
+    assert len(bumps) == len(FRICATION["S"])  # they share the frication track
+    assert all(f < SAMPLE_RATE / 2 and b >= 40 for f, b, _ in bumps)
+
+
+def test_voiced_bursts_are_quieter_versions_of_unvoiced_ones():
+    for voiced, unvoiced in [("B", "P"), ("D", "T"), ("G", "K")]:
+        for (fv, bv, gv), (fu, bu, gu) in zip(BURSTS[voiced], BURSTS[unvoiced]):
+            assert (fv, bv) == (fu, bu) and gv < gu
 
 
 def test_every_fricative_but_hh_has_hiss():
@@ -403,6 +506,67 @@ def test_hh_holds_the_next_vowels_formants_in_the_tracks():
     tracks = build_tracks([Segment("AA", 200), Segment("HH", 100), Segment("IY", 200)])
     np.testing.assert_allclose(tracks.formant_frequencies[ms(250)], IY_F)  # middle of HH
     np.testing.assert_allclose(tracks.formant_frequencies[ms(400)], IY_F)  # and on into IY, unchanged
+
+
+def test_stop_voicing_noise_and_aspiration():
+    # P: silent closure, a burst of hiss, then breath noise; B: a faint buzz through closure and burst.
+    def levels(keyframes_of, segments):
+        expanded = expand_stops(segments)
+        return [level for _, level in keyframes_of(expanded, segment_bounds(expanded))][::2]
+
+    p = [Segment("AA", 100), Segment("P", 100), Segment("AA", 100)]  # AA P P:burst aspiration AA
+    assert levels(voicing_keyframes, p) == [1.0, 0.0, 0.0, 0.0, 1.0]
+    assert levels(noise_keyframes, p) == [0.0, 0.0, 1.0, 0.0, 0.0]
+    assert levels(aspiration_keyframes, p) == [0.0, 0.0, 0.0, STOP_ASPIRATION_LEVEL, 0.0]
+    b = [Segment("AA", 100), Segment("B", 100), Segment("AA", 100)]  # AA B B:burst AA
+    voice_bar = CONSONANT_VOICING["B"]
+    assert levels(voicing_keyframes, b) == [1.0, voice_bar, voice_bar, 1.0]
+    assert 0 < voice_bar < CONSONANT_VOICING["M"]
+
+
+def test_releases_start_suddenly():
+    # The noise of a burst, and the hiss of CH, reach full strength within about a millisecond; a plain SH
+    # fades in over NOISE_RAMP_MS.
+    def rise_samples(segments):
+        """How many samples the noise spends on its way up to full strength."""
+        noise = build_tracks(segments).noise_amplitude
+        rising = noise[: np.argmax(noise)]
+        return np.count_nonzero((rising > 0.05) & (rising < 0.95))
+
+    assert rise_samples([Segment("AA", 100), Segment("T", 100), Segment("AA", 100)]) <= ms(1)
+    assert rise_samples([Segment("", 100), Segment("CH", 200), Segment("", 100)]) <= ms(1)
+    assert rise_samples([Segment("", 100), Segment("SH", 100), Segment("", 100)]) > ms(15)
+
+
+def test_formants_leave_from_the_stops_locus_at_the_release():
+    # The closure holds the locus right up to the release, and the formants glide from there into the vowel.
+    for stop in ["B", "D", "G"]:
+        segments = [Segment("AA", 200), Segment(stop, 75), Segment("AA", 200)]
+        tracks = build_tracks(segments)
+        release = segment_bounds(expand_stops(segments))[1][1]
+        locus_f2 = CONSONANT_FORMANTS[stop][1][0]
+        f2 = tracks.formant_frequencies[:, 1]
+        assert f2[release - 1] == pytest.approx(locus_f2)
+        assert f2[ms(400)] == pytest.approx(AA_F[1])  # the vowel's target, reached later
+    # So the start of the vowel after B has a lower F2 than after D: the place cue.
+    def f2_after(stop):
+        return build_tracks([Segment(stop, 75), Segment("AA", 200)]).formant_frequencies[ms(80), 1]
+    assert f2_after("B") < f2_after("D")
+
+
+def test_bursts_use_their_own_bumps():
+    segments = expand_stops([Segment("AA", 100), Segment("K", 100), Segment("AA", 100)])
+    keyframes = frication_keyframes(segments, segment_bounds(segments))
+    n = len(BURSTS["K"])
+    assert [values[:n] for _, values in keyframes] == [[f for f, _, _ in BURSTS["K"]]] * 2
+
+
+def test_keyframes_never_overlap_with_stops():
+    segments = expand_stops(assign_prosody("P IY T ER | P IH K T | S T AA P | CH IY Z | JH AH JH ?".split()))
+    bounds = segment_bounds(segments)
+    for keyframes in [formant_keyframes(segments, bounds), frication_keyframes(segments, bounds)]:
+        positions = [p for p, _ in keyframes]
+        assert positions == sorted(positions)
 
 
 def test_frication_keyframes_hold_each_fricative_and_skip_the_rest():
@@ -636,13 +800,60 @@ def test_hh_is_quieter_than_vowels_and_unvoiced():
     assert spectrum[harmonics].sum() < 3 * spectrum[between].sum()
 
 
+@pytest.mark.parametrize("stop", sorted(STOPS))
+def test_closures_are_silent_or_a_faint_buzz(stop):
+    samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment(stop, 200), Segment("AA", 300)]))
+    closure = level_db(samples, 330, 380)  # well inside the closure, after the vowel has rung out
+    vowel = level_db(samples, 100, 200)
+    if stop in VOICED_STOPS:
+        assert vowel - 35 < closure < vowel - 15
+    else:
+        assert closure < vowel - 60
+
+
+def held_burst_spectrum(stop):
+    """Power spectrum of a burst held for 300 ms, long enough to measure."""
+    samples = synthesize_tracks(build_tracks([Segment(burst_label(stop), 300)]))[ms(50) : ms(250)]
+    return np.abs(np.fft.rfft(samples)) ** 2, np.fft.rfftfreq(len(samples), 1 / SAMPLE_RATE)
+
+
+def test_bursts_differ_by_place():
+    t, frequencies = held_burst_spectrum("T")
+    k, _ = held_burst_spectrum("K")
+    p, _ = held_burst_spectrum("P")
+    # T: high, like a short S. K: gathered in the middle. P: lower and spread out.
+    assert t[frequencies >= 4000].sum() > 0.8 * t.sum()
+    assert k[(frequencies >= 1500) & (frequencies < 4000)].sum() > 0.8 * k.sum()
+    assert p[frequencies < 2500].sum() > 0.4 * p.sum()
+
+
+def test_burst_loudness_by_place():
+    def level(stop):
+        samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment(burst_label(stop), 300)]))
+        return level_db(samples, 400, 500) - level_db(samples, 100, 200)
+
+    assert level("P") < level("T") and level("P") < level("K")  # the lips' pop is the weakest
+    assert all(level(voiced) < level(unvoiced) for voiced, unvoiced in [("B", "P"), ("D", "T"), ("G", "K")])
+
+
+def test_aspiration_is_heard_between_release_and_vowel():
+    segments = [Segment("AA", 300), Segment("T", 100), Segment("AA", 300)]
+    samples = synthesize_tracks(build_tracks(segments))
+    # AA (0-300), closure (300-350), burst (350-355), aspiration (355-400), AA (400-)
+    aspiration = level_db(samples, 365, 395)
+    assert level_db(samples, 100, 200) - 30 < aspiration < level_db(samples, 100, 200) - 10
+    # Without aspiration (after S), the same stretch is silent.
+    unaspirated = synthesize_tracks(build_tracks([Segment("S", 300), Segment("T", 100), Segment("AA", 300)]))
+    assert np.max(np.abs(unaspirated[ms(320) : ms(345)])) < 1e-3
+
+
 def test_fricative_is_unvoiced():
     # No glottal pulses: almost nothing below 1 kHz, where a voice's pitch and strongest harmonics are.
     spectrum, frequencies = fricative_spectrum("S")
     assert spectrum[frequencies < 1000].sum() < 0.01 * spectrum.sum()
 
 
-@pytest.mark.parametrize("phoneme", ["S", "Z", "HH"])
+@pytest.mark.parametrize("phoneme", ["S", "Z", "HH", "T", "CH"])
 def test_noise_is_repeatable(phoneme):
     tracks = build_tracks([Segment("AA", 200), Segment(phoneme, 100)])
     np.testing.assert_array_equal(synthesize_tracks(tracks), synthesize_tracks(tracks))
@@ -688,6 +899,11 @@ def test_durations_turn_punctuation_into_pauses_and_drop_word_boundaries():
 
 def test_short_vowels_are_shorter_than_long_ones():
     assert DURATION_MS["IH"] < DURATION_MS["IY"] < DURATION_MS["AY"]
+
+
+def test_voiced_stops_and_affricates_are_shorter_than_unvoiced_ones():
+    # The unvoiced ones carry their aspiration (P T K) or a longer hiss (CH).
+    assert all(DURATION_MS[v] < DURATION_MS[u] for v, u in [("B", "P"), ("D", "T"), ("G", "K"), ("JH", "CH")])
 
 
 def test_voiced_fricatives_are_shorter_than_unvoiced_ones():
@@ -787,6 +1003,18 @@ def test_milestone_6_fricatives_end_to_end():
         "DH AH | Z UW | HH AE Z | F AY V | TH IH N | V EY S AH Z .",  # the zoo has five thin vases
         "HH IY | M EH ZH ER Z | HH ER | F IY V ER ?",  # he measures her fever?
         "HH .",  # HH with nothing to borrow formants from
+    ]:
+        samples = arpabet_to_sound(arpabet.split())
+        assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
+
+
+def test_milestone_7_stops_end_to_end():
+    for arpabet in [
+        "AA P AA . AA T AA . AA K AA . AA B AA . AA D AA . AA G AA .",
+        "P IY T ER | P IH K T | AH | P EH K | AH V | P IH K AH L D | P EH P ER Z .",  # Peter picked a peck...
+        "D IH D | B AA B | G EH T | DH AH | CH IY Z | AH N D | JH AE M ?",  # did Bob get the cheese and jam?
+        "S T AA P .",  # stop: unaspirated T, final P
+        "T", "CH",  # nothing around them
     ]:
         samples = arpabet_to_sound(arpabet.split())
         assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
