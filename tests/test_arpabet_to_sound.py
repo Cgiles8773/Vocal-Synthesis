@@ -55,6 +55,7 @@ from vocal_synthesis.arpabet_to_sound.phoneme_targets import (
     VOWEL_FORMANTS,
 )
 from vocal_synthesis.arpabet_to_sound.prosody import (
+    ACCENT_HZ,
     DURATION_MS,
     PAUSE_MS,
     PRE_PAUSE_LENGTHENING,
@@ -65,12 +66,14 @@ from vocal_synthesis.arpabet_to_sound.prosody import (
     assign_durations,
     assign_pitch,
     assign_prosody,
+    parse_token,
     split_sentences,
 )
 from vocal_synthesis.arpabet_to_sound.stops import (
     ASPIRATION,
     ASPIRATION_MS,
     BURST_MS,
+    UNSTRESSED_ASPIRATION_MS,
     burst_label,
     burst_stop,
     expand_stops,
@@ -281,6 +284,17 @@ def test_expansion_keeps_every_duration():
     assert expand_stops([]) == []
 
 
+def test_aspiration_is_short_before_an_unstressed_vowel():
+    def aspiration_ms(arpabet):
+        expanded = expand_stops(assign_durations(arpabet.split()))
+        return sum(s.duration_ms for s in expanded if s.phoneme == ASPIRATION)
+
+    assert aspiration_ms("P EH1 P ER0") == ASPIRATION_MS + UNSTRESSED_ASPIRATION_MS  # "pepper"
+    assert aspiration_ms("P EY1") == aspiration_ms("P EY") == ASPIRATION_MS  # stressed or unmarked: full
+    assert aspiration_ms("P L EY1") == ASPIRATION_MS  # looks past L to the vowel
+    assert aspiration_ms("P L AH0") == UNSTRESSED_ASPIRATION_MS
+
+
 def test_short_stops_keep_some_closure():
     closure, burst, aspiration = expand_stops([Segment("T", 20), Segment("AA", 100)])[:3]
     assert closure.duration_ms > 0 and burst.duration_ms > 0 and aspiration.duration_ms > 0
@@ -451,6 +465,12 @@ def test_voicing_keyframes_are_zero_in_pauses_and_one_elsewhere():
     segments = [Segment("AA", 100), Segment("", 100)]
     levels = [level for _, level in voicing_keyframes(segments, segment_bounds(segments))]
     assert levels == [1.0, 1.0, 0.0, 0.0]
+
+
+def test_voicing_follows_the_segments_amplitude():
+    segments = [Segment("IY", 100), Segment("IY", 100, amplitude=0.6), Segment("M", 100, amplitude=0.5)]
+    levels = [level for _, level in voicing_keyframes(segments, segment_bounds(segments))][::2]
+    assert levels == pytest.approx([1.0, 0.6, CONSONANT_VOICING["M"] * 0.5])
 
 
 def test_voicing_is_quieter_for_vowel_like_consonants():
@@ -910,6 +930,33 @@ def test_voiced_fricatives_are_shorter_than_unvoiced_ones():
     assert all(DURATION_MS[v] < DURATION_MS[u] for v, u in [("Z", "S"), ("ZH", "SH"), ("V", "F"), ("DH", "TH")])
 
 
+def test_parse_token_splits_off_stress():
+    assert parse_token("AH0") == ("AH", 0)
+    assert parse_token("AY1") == ("AY", 1)
+    assert parse_token("AH") == ("AH", None)
+    assert parse_token("S") == ("S", None)
+    with pytest.raises(ValueError):
+        parse_token("S1")  # only vowels carry stress
+
+
+def test_stressed_tokens_become_bare_phonemes_with_stress():
+    segments = assign_durations(["P", "EH1", "P", "ER0", "S"])
+    assert [s.phoneme for s in segments] == ["P", "EH", "P", "ER", "S"]
+    assert [s.stress for s in segments] == [None, 1, None, 0, None]
+    with pytest.raises(ValueError):
+        assign_durations(["ZZ1"])
+
+
+def test_unstressed_vowels_are_shorter_and_quieter():
+    # Each is the last vowel before the end, so each is lengthened by the same factor too.
+    stressed, secondary, unstressed, unmarked = [
+        assign_durations([vowel, "M"])[0] for vowel in ["IY1", "IY2", "IY0", "IY"]
+    ]
+    assert unstressed.duration_ms < secondary.duration_ms < stressed.duration_ms
+    assert unmarked.duration_ms == stressed.duration_ms == DURATION_MS["IY"] * PRE_PAUSE_LENGTHENING
+    assert unstressed.amplitude < secondary.amplitude < stressed.amplitude == unmarked.amplitude == 1.0
+
+
 def test_last_vowel_before_each_pause_is_lengthened():
     # Only the IH before "," and the IH at the end; the first IH is followed by another vowel.
     segments = assign_durations(["IH", "IH", ",", "IH", "M"])
@@ -967,6 +1014,19 @@ def test_pitch_targets_stay_inside_their_segments():
         assert all(0 < t < segment.duration_ms for t, _ in segment.pitch_targets)
 
 
+def test_primary_stress_is_raised_above_the_declining_line():
+    # "pepper pepper": the decline alone would make every target lower than the one before.
+    f0s = pitch_at_middles(assign_prosody("P EH1 P ER0 | P EH1 P ER0 .".split()))
+    assert f0s[0] == SENTENCE_START_F0 + ACCENT_HZ
+    assert f0s[0] > f0s[1] < f0s[2] > f0s[3]  # each stressed vowel higher than the unstressed one before it
+    assert f0s[3] == SENTENCE_END_F0  # the unstressed last vowel stays on the line
+
+
+def test_question_still_rises_with_stress():
+    segments = assign_prosody("Y UW1 ?".split()) + assign_prosody("P EH1 P ER0 ?".split())
+    assert [f0 for _, f0 in segments[-2].pitch_targets] == [SENTENCE_END_F0, QUESTION_END_F0]
+
+
 def test_pauses_only_and_empty_input():
     assert [s.pitch_targets for s in assign_prosody([".", "."])] == [[], []]
     assert assign_prosody([]) == []
@@ -1018,6 +1078,29 @@ def test_milestone_7_stops_end_to_end():
     ]:
         samples = arpabet_to_sound(arpabet.split())
         assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
+
+
+def test_milestone_8_stressed_arpabet_end_to_end():
+    # text_to_arpabet output, with stress, for "Peter picked a peck of pickled peppers." and "Is it here?"
+    for arpabet in [
+        "P IY1 T ER0 | P IH1 K T | AH0 | P EH1 K | AH1 V | P IH1 K AH0 L D | P EH1 P ER0 Z .",
+        "IH1 Z | IH1 T | HH IY1 R ?",
+    ]:
+        samples = arpabet_to_sound(arpabet.split())
+        assert np.isfinite(samples).all() and np.max(np.abs(samples)) == pytest.approx(0.9)
+
+
+def test_unstressed_vowel_is_quieter_in_the_audio():
+    samples = arpabet_to_sound("P EH1 P ER0 | M AA1 M AA0 | M AA1 .".split())
+    segments = expand_stops(assign_prosody("P EH1 P ER0 | M AA1 M AA0 | M AA1 .".split()))
+    bounds = segment_bounds(segments)
+    aa = [(start, end) for s, (start, end) in zip(segments, bounds) if s.phoneme == "AA"]
+
+    def level(start, end):
+        middle = samples[start + (end - start) // 4 : end - (end - start) // 4]
+        return 20 * np.log10(np.sqrt(np.mean(middle ** 2)))
+
+    assert level(*aa[1]) < level(*aa[0]) - 2  # AA0 quieter than the AA1 before it
 
 
 def test_pipeline_handles_empty_and_pause_only_input():

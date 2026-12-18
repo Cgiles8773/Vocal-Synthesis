@@ -91,7 +91,7 @@ ARPAbet list ──> prosody ──> parameters ──> synthesizer ──> audi
 
 | File | Stage | Input | Output | Status |
 |---|---|---|---|---|
-| `prosody.py` | How long each phoneme lasts; the pitch over time | `["HH", "AY", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets) | Done (duration table, pre-pause lengthening, declination) |
+| `prosody.py` | How long each phoneme lasts; the pitch over time; how loud each vowel is | `["HH", "AY1", ",", ...]` | `list[Segment]` (phoneme, duration_ms, pitch targets, stress, amplitude) | Done (duration table, pre-pause lengthening, declination, stress) |
 | `phoneme_targets.py` | The formant targets for each phoneme | | lookup tables | Every phoneme: vowels, diphthongs, nasals, liquids, glides, fricatives, stops (formants and bursts), affricates |
 | `stops.py` | Split each stop into closure, burst and aspiration, and each affricate into closure and fricative | `list[Segment]` | `list[Segment]` | Done (milestone 7) |
 | `parameters.py` | Smooth, sample-by-sample control values, interpolated between phoneme targets | `list[Segment]` | `ParameterTracks` | Voicing, formants, nasal zero, hiss and frication bumps, breath noise (HH) |
@@ -231,10 +231,29 @@ python -m vocal_synthesis.arpabet_to_sound --text "Did Bob get the cheese and ja
 
 **Done when:** the six stops are recognizable between vowels ("AA _ AA"), "pie" and "spy" differ in the way you'd expect, and CH, JH, SH and ZH are distinct.
 
-### Milestone 8: Wire it up and refine
-- Call `arpabet_to_sound()` and `play()` from `vocal_synthesis.__main__.main()`.
-- Stress: carry the 0/1/2 markers through `text_to_arpabet` and use them to lengthen, raise the pitch of, and amplify stressed vowels (see the TODO on `strip_stress`).
-- Then the GUI. It just calls `text_to_arpabet` and `arpabet_to_sound`.
+### Milestone 8: Wire it up and refine (wiring and stress implemented; confirm by ear. GUI to do)
+```
+python -m vocal_synthesis                      # type a sentence, hear it; a blank line quits
+python -m vocal_synthesis.arpabet_to_sound --text "Peter picked a peck of pickled peppers."
+python -m vocal_synthesis.arpabet_to_sound --text "He will insult you. That was an insult."
+python -m vocal_synthesis.arpabet_to_sound --arpabet "P EH1 P ER0 ."
+```
+**Wiring:** `python -m vocal_synthesis` now speaks what you type: text -> `text_to_arpabet` -> `arpabet_to_sound` -> `play`.
+
+**Stress, as built.** In every word, one syllable is stressed: it's longer, higher pitched and louder than the rest ("PEP-per"). CMUdict marks each vowel with a stress digit: 1 primary, 2 secondary, 0 unstressed (`P EH1 P ER0`).
+- **Text side:** `text_to_arpabet` now keeps the digits. Words CMUdict doesn't have come from the letter to ARPAbet HMM without any, so `stress.add_default_stress` stresses their first vowel, which is right for most English words of two syllables (but not "about" or "today"). Heteronyms that differ only in stress now come out differently: "insult" the verb is `IH0 N S AH1 L T`, the noun `IH1 N S AH2 L T`, picked by the POS tag.
+- **Sound side**, in `prosody.py` (`parse_token` splits "AH0" into AH and 0, and each `Segment` keeps its `stress`):
+  - **length:** unstressed vowels are held 0.7 times as long, secondary 0.85 (`STRESS_DURATION`)
+  - **loudness:** unstressed vowels at 0.6 (about 4 dB quieter), secondary 0.85 (`STRESS_AMPLITUDE`, carried as each segment's `amplitude` and applied to voicing in `parameters.py`)
+  - **pitch:** vowels with primary stress sit `ACCENT_HZ` (15 Hz) above the falling sentence line, so each word's stressed syllable stands out. The question rise at the end still wins.
+  - **aspiration:** P T K before an unstressed vowel get a short puff (`UNSTRESSED_ASPIRATION_MS`, 15 ms, in `stops.py`) instead of 45 ms; "pepper"'s second P barely has one.
+- Vowels with no digit (hand-typed `--arpabet "AA S AA"`) count as primary stress for length and loudness but get no pitch accent, so they sound exactly as they did before stress.
+
+**To tune by ear:** `STRESS_DURATION`, `STRESS_AMPLITUDE` and `ACCENT_HZ` in `prosody.py`; `UNSTRESSED_ASPIRATION_MS` in `stops.py`. If speech sounds sing-song, lower `ACCENT_HZ`: every word gets an accent, including small words like "of" (CMUdict stresses `AH1 V`), where real speech would leave most of them flat.
+
+**Still to do:**
+- The GUI. It just calls `text_to_arpabet` and `arpabet_to_sound`.
+- Possible refinements: no accent on small function words (the, of, a...), and per-word stress for generated words from a model rather than the first-vowel rule.
 
 ---
 

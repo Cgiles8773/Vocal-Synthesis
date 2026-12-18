@@ -33,6 +33,9 @@ BURST_MS = 5
 # How long the breath after P T K lasts before voicing starts (in phonetics, the voice onset time). English
 # P T K before a stressed vowel have about 50-70 ms including the burst. Tune by ear.
 ASPIRATION_MS = 45
+# Before an unstressed vowel (a 0 marker), the puff is much weaker and shorter: the second P in "pepper"
+# barely has one.
+UNSTRESSED_ASPIRATION_MS = 15
 # P T K are aspirated only when voicing starts right after them: before a vowel, or a liquid or glide
 # ("play", "true", "twin", where the L, R or W comes out partly whispered).
 ASPIRATED_BEFORE = VOWELS | LIQUIDS | GLIDES
@@ -80,8 +83,10 @@ def expand_stops(segments: list[Segment]) -> list[Segment]:
                 and following in ASPIRATED_BEFORE
                 and previous not in UNASPIRATED_AFTER
             )
+            unstressed = aspirated and following_vowel_stress(segments, i) == 0
+            full = UNSTRESSED_ASPIRATION_MS if unstressed else ASPIRATION_MS
             # Short stops (hand-built, or from future duration rules) keep at least a quarter of their time closed.
-            aspiration = min(ASPIRATION_MS, duration / 2) if aspirated else 0.0
+            aspiration = min(full, duration / 2) if aspirated else 0.0
             burst = min(BURST_MS, duration / 4)
             parts = [(phoneme, duration - burst - aspiration), (burst_label(phoneme), burst)]
             if aspiration:
@@ -94,6 +99,21 @@ def expand_stops(segments: list[Segment]) -> list[Segment]:
             continue
         expanded.extend(split_segment(segment, parts))
     return expanded
+
+
+def following_vowel_stress(segments: list[Segment], i: int) -> int | None:
+    """The stress of the vowel the stop at i releases into: the next segment,
+    or the one after a liquid or glide ("play", "twin"). None when there's no
+    such vowel, or it has no marker.
+    """
+    for j in (i + 1, i + 2):
+        if j >= len(segments):
+            return None
+        if segments[j].phoneme in VOWELS:
+            return segments[j].stress
+        if segments[j].phoneme not in LIQUIDS | GLIDES:
+            return None
+    return None
 
 
 def split_segment(segment: Segment, parts: list[tuple[str, float]]) -> list[Segment]:
@@ -111,6 +131,6 @@ def split_segment(segment: Segment, parts: list[tuple[str, float]]) -> list[Segm
             for time, f0 in segment.pitch_targets
             if start <= time < end or (last and time >= end)
         ]
-        pieces.append(Segment(label, duration, targets))
+        pieces.append(Segment(label, duration, targets, amplitude=segment.amplitude))
         start = end
     return pieces

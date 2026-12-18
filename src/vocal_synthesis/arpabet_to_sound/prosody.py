@@ -1,10 +1,14 @@
-"""Prosody (milestone 4): decide how long each phoneme lasts and what pitch
-the voice is at, turning a flat ARPAbet list into timed segments.
+"""Prosody (milestones 4 and 8): decide how long each phoneme lasts, what
+pitch the voice is at and how loud each vowel is, turning a flat ARPAbet list
+into timed segments.
 
 Each sentence goes through two passes, because pitch depends on timing:
-  1. durations: each token -> a Segment with a duration (punctuation -> pause)
+  1. durations: each token -> a Segment with a duration (punctuation -> pause).
+                Unstressed vowels ("ER0") are shorter and quieter
   2. pitch:     voiced segments get pitch targets that drift down over the
-                sentence, rising at the end of a question
+                sentence, rising at the end of a question. Vowels with primary
+                stress ("EH1") sit above that line, so the stressed syllable of
+                each word stands out
 """
 
 from dataclasses import dataclass, field
@@ -30,9 +34,11 @@ class Segment:
     interpolated between them. An empty list means unvoiced or silent.
     """
 
-    phoneme: str  # ARPAbet, or "" for a pause
+    phoneme: str  # ARPAbet without a stress marker ("AH", not "AH0"), or "" for a pause
     duration_ms: float
     pitch_targets: list[tuple[float, float]] = field(default_factory=list)
+    stress: int | None = None  # a vowel's 0/1/2 marker; None for consonants, pauses and unmarked vowels
+    amplitude: float = 1.0  # loudness relative to the phoneme's usual level (lower when unstressed)
 
 
 # Matches WORD_BOUNDARY in vocal_synthesis.__main__ (not imported from there, since importing it loads
@@ -74,6 +80,17 @@ SENTENCE_START_F0 = 130.0
 SENTENCE_END_F0 = 100.0
 QUESTION_END_F0 = 160.0
 
+# How stress changes a vowel, by its marker: 1 primary, 2 secondary, 0 unstressed. A vowel with no marker
+# (typed by hand, e.g. --arpabet "AA S AA") counts as primary, so it sounds just as it did before stress.
+# Unstressed vowels are shorter (Klatt's duration rules shorten them to about 0.5-0.7) and quieter (about
+# 4 dB at 0.6). Tune by ear.
+STRESS_DURATION = {1: 1.0, 2: 0.85, 0: 0.7}
+STRESS_AMPLITUDE = {1: 1.0, 2: 0.85, 0: 0.6}
+# How far above the falling sentence line a vowel with primary stress sits (a "pitch accent"). It's what
+# makes the stressed syllable of each word stand out ("PEP-per"). Vowels without a marker get none, since
+# nothing says which of them should stand out. Too high and speech sounds sing-song; tune by ear.
+ACCENT_HZ = 15.0
+
 VOWELS = MONOPHTHONGS | DIPHTHONGS
 # The vocal folds don't vibrate for these, so they get no pitch targets and pitch glides across them.
 UNVOICED = {"P", "T", "K", "F", "TH", "S", "SH", "HH", "CH"}
@@ -109,8 +126,21 @@ def split_sentences(arpabet: list[str]) -> list[list[str]]:
     return [sentence for sentence in sentences if sentence]
 
 
+def parse_token(token: str) -> tuple[str, int | None]:
+    """Split a stress marker off a vowel: "AH0" -> ("AH", 0), "AH" -> ("AH", None),
+    "S" -> ("S", None). Only vowels can be stressed.
+    """
+    if token[-1:] in ("0", "1", "2"):
+        phoneme = token[:-1]
+        if phoneme not in VOWELS:
+            raise ValueError(f"Only vowels carry stress, not {token!r}")
+        return phoneme, int(token[-1])
+    return token, None
+
+
 def assign_durations(arpabet: list[str]) -> list[Segment]:
-    """Tokens -> segments with base durations, then clause-final lengthening.
+    """Tokens -> segments with base durations (shortened for unstressed vowels),
+    then clause-final lengthening.
 
     The end of the list counts as a pause even without punctuation, since
     nothing follows it.
@@ -121,10 +151,17 @@ def assign_durations(arpabet: list[str]) -> list[Segment]:
             continue
         if token in PAUSE_MS:
             segments.append(Segment("", PAUSE_MS[token]))
-        elif token in DURATION_MS:
-            segments.append(Segment(token, DURATION_MS[token]))
         else:
-            raise ValueError(f"Unknown ARPAbet token {token!r}")
+            phoneme, stress = parse_token(token)
+            if phoneme not in DURATION_MS:
+                raise ValueError(f"Unknown ARPAbet token {token!r}")
+            level = 1 if stress is None else stress
+            segments.append(Segment(
+                phoneme,
+                DURATION_MS[phoneme] * STRESS_DURATION[level],
+                stress=stress,
+                amplitude=STRESS_AMPLITUDE[level],
+            ))
 
     # Walking backwards, the first vowel after each pause (or the end) is the last one before it.
     before_pause = True
@@ -141,6 +178,8 @@ def assign_pitch(segments: list[Segment], question: bool = False) -> None:
     """Give each voiced segment in one sentence a pitch target at its middle,
     falling in a straight line over time from SENTENCE_START_F0 at the first
     voiced segment's middle to SENTENCE_END_F0 at the last one's.
+
+    Vowels with primary stress sit ACCENT_HZ above that line.
 
     In a question, the last voiced segment rises to QUESTION_END_F0 instead.
     It gets two targets, early and late, so the rise happens within it.
@@ -169,6 +208,8 @@ def assign_pitch(segments: list[Segment], question: bool = False) -> None:
     for segment, middle in voiced:
         progress = (middle - first) / (last - first)
         f0 = SENTENCE_START_F0 + progress * (SENTENCE_END_F0 - SENTENCE_START_F0)
+        if segment.stress == 1:
+            f0 += ACCENT_HZ
         segment.pitch_targets = [(segment.duration_ms / 2, f0)]
 
     if question:

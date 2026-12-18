@@ -260,7 +260,7 @@ def level_keyframes(
     ramp_ms,
     sample_rate: int = SAMPLE_RATE,
 ) -> list[tuple[float, float]]:
-    """A value that's constant within each segment (level_of(phoneme)) and
+    """A value that's constant within each segment (level_of(segment)) and
     ramps over ramp_ms where it changes (see edge_insets).
 
     Neighbors with the same level give the same value, so nothing changes
@@ -269,7 +269,7 @@ def level_keyframes(
     keyframes = []
     insets = edge_insets(segments, bounds, ramp_ms, sample_rate)
     for segment, (start, end), (start_inset, end_inset) in zip(segments, bounds, insets):
-        level = level_of(segment.phoneme)
+        level = level_of(segment)
         keyframes.append((start + start_inset, level))
         keyframes.append((end - end_inset, level))
     return keyframes
@@ -294,16 +294,18 @@ def voicing_keyframes(
     vowels, ramping over VOICING_RAMP_MS where it changes.
 
     A burst keeps its stop's voicing (a faint buzz for B D G); aspiration has
-    none, since it's the breath before voicing starts.
+    none, since it's the breath before voicing starts. Each level is scaled by
+    the segment's amplitude (quieter for unstressed vowels).
     """
 
-    def level_of(phoneme):
+    def level_of(segment):
+        phoneme = segment.phoneme
         stop = burst_stop(phoneme)
         if stop is not None:
             phoneme = stop
         if phoneme in ("", ASPIRATION) or phoneme in UNVOICED:
             return 0.0
-        return CONSONANT_VOICING.get(phoneme, 1.0)
+        return CONSONANT_VOICING.get(phoneme, 1.0) * segment.amplitude
 
     return level_keyframes(segments, bounds, level_of, VOICING_RAMP_MS, sample_rate)
 
@@ -318,7 +320,7 @@ def nasal_zero_keyframes(
     return level_keyframes(
         segments,
         bounds,
-        lambda p: NASAL_ZERO_HZ if p in NASALS else NASAL_POLE_HZ,
+        lambda s: NASAL_ZERO_HZ if s.phoneme in NASALS else NASAL_POLE_HZ,
         NASAL_RAMP_MS,
         sample_rate,
     )
@@ -334,7 +336,7 @@ def noise_keyframes(
     return level_keyframes(
         segments,
         bounds,
-        lambda p: 1.0 if p in FRICATION or burst_stop(p) is not None else 0.0,
+        lambda s: 1.0 if s.phoneme in FRICATION or burst_stop(s.phoneme) is not None else 0.0,
         noise_ramp_ms,
         sample_rate,
     )
@@ -351,7 +353,7 @@ def aspiration_keyframes(
     return level_keyframes(
         segments,
         bounds,
-        lambda p: 1.0 if p in ASPIRATES else STOP_ASPIRATION_LEVEL if p == ASPIRATION else 0.0,
+        lambda s: 1.0 if s.phoneme in ASPIRATES else STOP_ASPIRATION_LEVEL if s.phoneme == ASPIRATION else 0.0,
         noise_ramp_ms,
         sample_rate,
     )
