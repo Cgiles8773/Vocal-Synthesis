@@ -91,6 +91,11 @@ STRESS_AMPLITUDE = {1: 1.0, 2: 0.85, 0: 0.6}
 # nothing says which of them should stand out. Too high and speech sounds sing-song; tune by ear.
 ACCENT_HZ = 15.0
 
+# At the start of a word (which includes after a pause), DH is said as a quick stop with the tongue against
+# the teeth, much like D: "the" is nearly "duh". Synthesized as the soft fricative there, it sounded like L
+# ("luh", "lat"). In the middle of a word ("other") it stays a fricative.
+WORD_INITIAL_STOPS = {"DH": "D"}
+
 VOWELS = MONOPHTHONGS | DIPHTHONGS
 # The vocal folds don't vibrate for these, so they get no pitch targets and pitch glides across them.
 UNVOICED = {"P", "T", "K", "F", "TH", "S", "SH", "HH", "CH"}
@@ -144,15 +149,23 @@ def assign_durations(arpabet: list[str]) -> list[Segment]:
 
     The end of the list counts as a pause even without punctuation, since
     nothing follows it.
+
+    A DH that starts a word becomes D (WORD_INITIAL_STOPS).
     """
     segments = []
+    word_start = True
     for token in arpabet:
         if token == WORD_BOUNDARY:
+            word_start = True
             continue
         if token in PAUSE_MS:
             segments.append(Segment("", PAUSE_MS[token]))
+            word_start = True
         else:
             phoneme, stress = parse_token(token)
+            if word_start:
+                phoneme = WORD_INITIAL_STOPS.get(phoneme, phoneme)
+            word_start = False
             if phoneme not in DURATION_MS:
                 raise ValueError(f"Unknown ARPAbet token {token!r}")
             level = 1 if stress is None else stress

@@ -921,6 +921,14 @@ def test_durations_turn_punctuation_into_pauses_and_drop_word_boundaries():
     assert segments[4].duration_ms == PAUSE_MS["."]
 
 
+def test_word_initial_dh_becomes_a_stop():
+    # "the other, the brother": DH starting a word (or after a pause) is D; inside a word it stays DH
+    tokens = "DH AH0 | AH1 DH ER0 , DH AH0 | B R AH1 DH ER0 .".split()
+    phonemes = [s.phoneme for s in assign_durations(tokens)]
+    assert phonemes == ["D", "AH", "AH", "DH", "ER", "", "D", "AH", "B", "R", "AH", "DH", "ER", ""]
+    assert assign_durations(["DH", "AH"])[0].duration_ms == DURATION_MS["D"]
+
+
 def test_short_vowels_are_shorter_than_long_ones():
     assert DURATION_MS["IH"] < DURATION_MS["IY"] < DURATION_MS["AY"]
 
