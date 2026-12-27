@@ -849,7 +849,11 @@ def test_bursts_differ_by_place():
 
 def test_burst_loudness_by_place():
     def level(stop):
-        samples = synthesize_tracks(build_tracks([Segment("AA", 300), Segment(burst_label(stop), 300)]))
+        tracks = build_tracks([Segment("AA", 300), Segment(burst_label(stop), 300)])
+        # Only the pop: a B D G burst also carries the faint voice bar, which is louder than B's quiet pop
+        n = int(0.3 * SAMPLE_RATE)
+        tracks.voicing_amplitude[n:] = 0
+        samples = synthesize_tracks(tracks)
         return level_db(samples, 400, 500) - level_db(samples, 100, 200)
 
     assert level("P") < level("T") and level("P") < level("K")  # the lips' pop is the weakest

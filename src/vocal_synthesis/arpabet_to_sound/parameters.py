@@ -44,6 +44,10 @@ CONSONANT_VOICING = {
     **{phoneme: 0.6 for phoneme in GLIDES},
     # The narrow gap holds back the air, so the folds vibrate weakly; mostly a low buzz under the hiss.
     **{phoneme: 0.3 for phoneme in VOICED_FRICATIVES},
+    # V and DH are weaker still: the lips or the tongue against the teeth block more of the sound. At 0.3,
+    # DH was only 4 dB quieter than L and had nearly the same formants, so "that" sounded like "let".
+    "V": 0.15,
+    "DH": 0.15,
     # The closure of B D G (and JH): the mouth is sealed, so only a faint, low buzz gets through the walls of
     # the throat (the "voice bar"). It's what tells B from P during the closure.
     **{phoneme: 0.1 for phoneme in VOICED_STOPS | {"JH"}},

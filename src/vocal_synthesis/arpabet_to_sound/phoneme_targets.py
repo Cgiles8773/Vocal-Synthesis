@@ -101,13 +101,14 @@ CONSONANT_FORMANTS: dict[str, list[tuple[float, float]]] = {
 
 # The burst: the pop of noise as a stop's closure is released, as bumps in the same format as FRICATION.
 # Where the noise sits depends on where the closure was:
-#   - lips (P B): weak and spread out, a little stronger low down
+#   - lips (P B): weak and spread out, a little stronger low down. No louder than the breath right after
+#     it: 10 dB louder (as first set), the pop stood apart from the rest of the P and was heard as a click
 #   - tongue tip (T D): strong and high, like a short, lower S
 #   - tongue back (K G): strong, and gathered into one bump in the middle (about 2-3 kHz)
 # The voiced ones are 6 dB quieter, as for the fricatives. Tune by ear.
 BURSTS: dict[str, list[tuple[float, float, float]]] = {
-    "P": [(1200, 1500, -6), (3500, 3000, -18)],
-    "B": [(1200, 1500, -12), (3500, 3000, -24)],
+    "P": [(1200, 1500, -16), (3500, 3000, -28)],
+    "B": [(1200, 1500, -22), (3500, 3000, -34)],
     "T": [(3800, 1500, -8), (5500, 2000, -8)],
     "D": [(3800, 1500, -14), (5500, 2000, -14)],
     "K": [(2400, 500, 2), (3500, 1500, -10)],
@@ -129,8 +130,10 @@ FRICATION: dict[str, list[tuple[float, float, float]]] = {
     "ZH": [(2700, 600, -7), (4200, 1500, -15)],
     "F": [(3000, 3000, -25), (6000, 3000, -25)],
     "TH": [(3500, 3000, -27), (6500, 3000, -25)],
-    "V": [(3000, 3000, -31), (6000, 3000, -31)],
-    "DH": [(3500, 3000, -33), (6500, 3000, -31)],
+    # V and DH: only 2 dB below F and TH, not 6, since their buzz is so much weaker (CONSONANT_VOICING) that
+    # the faint hiss is part of what keeps them from sounding like a quiet L or W.
+    "V": [(3000, 3000, -27), (6000, 3000, -27)],
+    "DH": [(3500, 3000, -29), (6500, 3000, -27)],
 }
 
 # Where the nasal zero (an antiresonance: a dip in the spectrum, see synthesizer.antiresonator) moves during

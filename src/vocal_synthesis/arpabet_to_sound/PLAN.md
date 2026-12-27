@@ -176,7 +176,7 @@ python -m vocal_synthesis.arpabet_to_sound --text "He measures her fever?"
   - S: bumps at 5000 and 6800 Hz, about 10 dB below a vowel
   - SH: 2700 and 4200 Hz, about 7 dB below (SH is the loudest fricative in real speech too)
   - F and TH: two very wide bumps that spread a weak hiss over everything above about 2.5 kHz, about 22 dB below a vowel. Their hiss is nearly the same, as it is in real speech. What tells them apart is their formant targets (F2 lower for F, which is made with the lips), which the neighboring vowels glide toward.
-- **Voiced (Z ZH V DH):** the unvoiced fricative's bumps, 6 dB quieter, plus voicing at 0.3 (a low buzz under the hiss, about as loud as a nasal). While the voice plays, the hiss dips by half each time the vocal folds close (`VOICED_NOISE_DIP`), so the buzz and the hiss pulse together and sound like one sound rather than two. V and DH come out mostly buzz with only a trace of hiss, as in real speech (the DH in "the" is barely a fricative). They're also shorter than the unvoiced ones: 70 ms against 90.
+- **Voiced (Z ZH V DH):** the unvoiced fricative's bumps, 6 dB quieter, plus voicing at 0.3 (a low buzz under the hiss, about as loud as a nasal). While the voice plays, the hiss dips by half each time the vocal folds close (`VOICED_NOISE_DIP`), so the buzz and the hiss pulse together and sound like one sound rather than two. V and DH come out mostly buzz with only a trace of hiss, as in real speech (the DH in "the" is barely a fricative). Their buzz is weaker still, 0.15: at 0.3, DH was nearly as loud as L, with nearly the same formants, and "that" sounded like "let". So their hiss is only 2 dB below F and TH's. They're also shorter than the unvoiced ones: 70 ms against 90.
 - **HH:** no bumps. HH is just breathing out through a mouth that's already shaped for the next sound, so its noise (the `aspiration_amplitude` track) goes through the *vowel* formants, the same path as the voice. HH takes the next phoneme's formant targets (`borrowed_targets`), which makes it a whispered start of that vowel: "he" and "ha" begin with different-sounding HHs. With a pause next, it takes the previous phoneme's instead.
 
 All fricatives except HH also have formant targets (approximately Klatt's), never heard during the hiss itself but pulling the neighboring vowels' formants toward them.
@@ -204,7 +204,7 @@ python -m vocal_synthesis.arpabet_to_sound --text "Did Bob get the cheese and ja
 
 1. **Closure** (keeps the stop's name, e.g. `T`): the mouth is sealed. Silence for P T K. For B D G the vocal folds keep buzzing faintly (the "voice bar", voicing 0.1, about 22 dB below a vowel), which is what tells B from P during the closure.
 2. **Burst** (`T:burst`, 5 ms): the seal opens and the trapped air pops out. The pop's spectrum depends on where the seal was (`BURSTS` in `phoneme_targets.py`):
-   - lips (P B): weakest, low and spread out
+   - lips (P B): weakest, low and spread out, and no louder than the aspiration right after it (any louder and it's heard as a separate click)
    - tongue tip (T D): strong and high, like a very short S
    - tongue back (K G): strong, gathered around 2-3 kHz
 
