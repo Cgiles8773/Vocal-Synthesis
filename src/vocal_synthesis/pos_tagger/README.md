@@ -40,32 +40,58 @@ Tags that aren't in `POS_TAGS` — punctuation, `-NONE-` (Treebank's placeholder
 ### Unknown words
 The emission matrix $B$ can only hold words in its vocabulary, but real input will contain words the training data never saw. To handle this:
 
-1. `build_vocabulary()` keeps only words that appear at least `MIN_WORD_FREQ` (2) times in the training data, plus a special `<UNK>` token
-2. `word_to_token()` maps every word to its lowercased form if it's in the vocabulary, and to `<UNK>` otherwise
+1. `build_vocabulary()` keeps only words that appear at least `MIN_WORD_FREQ` (2) times in the training data, plus a set of **unknown-word classes**
+2. `word_to_token()` maps every word to its lowercased form if it's in the vocabulary, and otherwise to a class picked from its spelling by `unknown_class()`, checked in this order:
+    - `<UNK-NUM>`: contains a digit
+    - `<UNK-CAP>`: capitalized, and not the first word of the sentence (which is capitalized anyway)
+    - `<UNK-ing>`, `<UNK-ed>`, `<UNK-ly>`, `<UNK-tion>`, ... `<UNK-s>`: ends in a common suffix (`UNKNOWN_SUFFIXES`, longest first)
+    - `<UNK-HYPHEN>`: contains a hyphen
+    - `<UNK>`: anything else
 
-Since rare training words are folded into `<UNK>` too, the model learns real emission probabilities for `<UNK>` — e.g. that an unseen word is much more likely to be a noun or proper noun than a determiner, because the set of determiners is small and they're all common.
+Since rare training words are folded into these classes too, the model learns real emission probabilities for each: an unseen *-ing* word is probably a VBG, an unseen capitalized word probably a proper noun, and an unseen word of any kind is much more likely to be a noun than a determiner, because the set of determiners is small and they're all common.
 
 ### Smoothing
 $B$ uses add-$k$ smoothing with `K = 0.1` (see the [HMM README](../hidden_markov_models/README.md#supervised-training)), so a word that never appeared with a tag in training still has a small, nonzero chance of being that tag.
+
+## Evaluation
+`split_sentences()` holds out 10% of the Treebank sentences (with a fixed seed, so the split is reproducible) before the vocabulary is built, so words that only appear in the test set really are unknown to the model. Current results:
+
+| Measure | Result |
+|---|---|
+| Token accuracy (the standard metric) | 94.36% of 9,590 words |
+| Accuracy on words outside the vocabulary | 81.95% of 942 words |
+| Sentences tagged entirely correctly | 29.34% |
+| Heteronyms given the right pronunciation | 94.44% of 36 (83.33% with the exact tag) |
+
+The heteronym score is the one that matters for speech: tagging *record* as NNS instead of NN is a tag error, but still picks the noun's pronunciation. The test set only has 36 heteronyms whose reading depends on the tag, so that figure is rough.
+
+`error_breakdown()` reports which tags get confused and how each unknown-word class does. The most common confusions are between nouns, proper nouns and adjectives (NN ↔ NNP, NN ↔ JJ), and between past tense and past participle (VBD ↔ VBN), which share a spelling for most verbs. Plain `<UNK>` words are the weakest class, at about 74%.
+
+### Running it
+From the project root:
+```
+python -m vocal_synthesis.pos_tagger.pos_tagger_training
+```
+This trains on 90% of the Treebank sample and prints the breakdown for the rest.
 
 ## Functions
 ### `PosTagger`
 ```python
 from vocal_synthesis.pos_tagger import PosTagger
 
-tagger = PosTagger()  # trains the HMM on the Treebank sample
-tagger.get_tags(["i", "want", "to", "record", "a", "record"])
+tagger = PosTagger()  # loads the trained model from data/pos_tagger_model.npz
+tagger.get_tags(["I", "want", "to", "record", "a", "record"])
 ```
-`PosTagger()` trains a fresh model on construction, so create one and reuse it rather than constructing it per sentence.
+`PosTagger()` loads the saved model if there is one. Otherwise, it trains on the full Treebank sample and saves the result, which takes a moment, so create one and reuse it rather than constructing it per sentence. Pass `retrain=True` (or delete the file) after changing anything in `pos_tagger_training.py`, since a saved model won't pick up the change.
 
 ### `train_pos_tagger(tagged_sents, min_word_freq=MIN_WORD_FREQ, k=K)`
 Builds the vocabulary, converts each `(word, tag)` pair into `(token, tag)`, and returns a trained `HiddenMarkovModel`. `tagged_sents` must be re-iterable (a list, or an NLTK corpus view), since it's walked once to build the vocabulary and again to train.
 
 ### `build_vocabulary(tagged_sents, min_word_freq=MIN_WORD_FREQ)`
-Returns the sorted list of lowercased words seen at least `min_word_freq` times, with `<UNK>` appended at the end.
+Returns the sorted list of lowercased words seen at least `min_word_freq` times, with the unknown-word classes appended at the end.
 
-### `word_to_token(word, known_words)`
-Lowercases `word`, returning it if it's in `known_words` and `<UNK>` otherwise. `known_words` should be a `set` for fast lookups.
+### `word_to_token(word, known_words, is_first=False)`
+Lowercases `word`, returning it if it's in `known_words` and its unknown-word class otherwise. `is_first` marks the first word of a sentence, so its capital letter isn't taken as a sign of a proper noun. `known_words` should be a `set` for fast lookups.
 
 ## Heteronym data (`find_h.py`)
 An exploration script for connecting POS tags to pronunciations. It looks through CMUdict for words with more than one pronunciation, and groups them into:

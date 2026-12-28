@@ -34,6 +34,8 @@ phonemes:  [N, AY, T]
 ## Why does text to speech need one?
 CMUdict covers about 123,000 words, but real input will always contain words it doesn't have — names, brands, typos, new slang. Those words still have to be pronounced, so when the dictionary lookup comes up empty, the letter to ARPAbet model generates a pronunciation from the spelling instead.
 
+The synthesizer needs to know which syllable is stressed (it's held longer, louder and higher), but the model predicts phonemes without stress markers. So the pipeline adds them with a rule, `add_default_stress()` in [`stress.py`](../stress.py): the first vowel is stressed and the rest aren't, which is right for most two-syllable English words (*PEPper*, *TAble*) but wrong for words like *aBOUT*.
+
 ## How it works
 Pronunciation is framed as a [Hidden Markov Model](../hidden_markov_models/README.md) problem:
 
@@ -118,6 +120,15 @@ python -m vocal_synthesis.letter_to_arpabet.letter_to_arpabet_training
 This trains on the full dictionary and prints the breakdown, which takes a few minutes. It must be run with `-m`, since the file uses relative imports.
 
 ## Functions
+### `LetterToArpabet`
+```python
+from vocal_synthesis.letter_to_arpabet import LetterToArpabet
+
+lta = LetterToArpabet()  # loads the trained model from data/letter_to_arpabet_model.npz
+lta.get_phonemes("zorblax")  # ['Z', 'AO', 'R', 'B', 'L', 'AE', 'K', 'S']
+```
+What the rest of the pipeline uses. It loads the saved model if there is one; otherwise it trains on all of CMUdict and saves the result, which takes a few minutes. Pass `retrain=True` (or delete the file) after changing anything in `letter_to_arpabet_training.py`, since a saved model won't pick up the change. Unlike the evaluation below, the saved model is trained on the whole dictionary, with nothing held out.
+
 ### `train_letter_to_arpabet(entries, k=K, max_iters=10, floor=0.01)`
 Runs alignment, builds the window vocabulary, and returns a trained `HiddenMarkovModel`. `floor` is the pseudo-count added to every letter/state pair during alignment, so a state that loses every word in one iteration can still come back in the next.
 ```python
