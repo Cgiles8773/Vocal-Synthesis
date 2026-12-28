@@ -7,11 +7,11 @@ A text-to-speech engine built from first principles. Type a sentence and it work
   <img alt="The Vocal Synthesis demo: a sentence in a text box above its waveform and a heatmap spectrogram, with each phoneme labelled underneath" src="docs/screenshot-light.png">
 </picture>
 
-**[Try it online](https://collin-giles-portfolio.vercel.app/)** (linked from my portfolio), or **[download it for Windows](https://github.com/Cgiles8773/Vocal-Synthesis/releases/latest)**.
+**[Try it online](https://vocalsynthesis-six.vercel.app)**, or **[download it for Windows](https://github.com/Cgiles8773/Vocal-Synthesis/releases/latest)**.
 
 ## Try it
 
-**In the browser:** the web demo is linked from [my portfolio](https://collin-giles-portfolio.vercel.app/). Type a sentence, hear it, and see every step from text to sound.
+**In the browser:** [vocalsynthesis-six.vercel.app](https://vocalsynthesis-six.vercel.app). Type a sentence, hear it, and see every step from text to sound.
 
 **On Windows:** download `Vocal Synthesis.exe` from the [latest release](https://github.com/Cgiles8773/Vocal-Synthesis/releases/latest) and run it. Nothing else to install, and everything runs on your computer. The app isn't code-signed, so Windows may warn that it's from an unknown publisher: choose **More info**, then **Run anyway**.
 

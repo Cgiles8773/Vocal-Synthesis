@@ -3,7 +3,7 @@
 The demo page, its backend and the Windows app were written via Claude Code, directed by [Collin Giles](https://github.com/Cgiles8773).
 
 ## What is it?
-One page that shows the whole pipeline: type a sentence, hear it, and see every step from text to sound.
+One page ([live here](https://vocalsynthesis-six.vercel.app)) that shows the whole pipeline: type a sentence, hear it, and see every step from text to sound.
 
 - **Voiceprint:** the waveform over a spectrogram (a heatmap of loudness by time and frequency, where the formants show up as bright bands), with each phoneme labelled underneath. Click anywhere on it to play from there.
 - **From text to sound:** the normalized text; each word with its part-of-speech tag, its ARPAbet and where that came from (the dictionary, the dictionary with the reading picked by the tag, or guessed from the spelling); and the phonemes as the synthesizer receives them.
