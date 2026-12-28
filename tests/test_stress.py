@@ -25,7 +25,7 @@ def test_every_arpabet_vowel_is_known():
 
 def test_text_to_arpabet_keeps_stress():
     # Loads CMUdict and both HMMs (about a second).
-    from vocal_synthesis.__main__ import lookup_cmudict, text_to_arpabet
+    from vocal_synthesis.pipeline import lookup_cmudict, text_to_arpabet
 
     # The heteronym the POS tag now decides: the noun is stressed on IN, the verb on SULT.
     assert lookup_cmudict("insult", "NN") == ["IH1", "N", "S", "AH2", "L", "T"]

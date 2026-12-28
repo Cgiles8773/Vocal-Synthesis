@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --prefix web",
+  "buildCommand": "npm run build --prefix web",
+  "outputDirectory": "web/dist",
+  "functions": {
+    "api/speak.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{web/**,tests/**,**/__pycache__/**,**/*.wav,src/vocal_synthesis/pos_tagger/data/wordids.tsv}"
+    }
+  }
+}

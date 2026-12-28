@@ -231,7 +231,7 @@ python -m vocal_synthesis.arpabet_to_sound --text "Did Bob get the cheese and ja
 
 **Done when:** the six stops are recognizable between vowels ("AA _ AA"), "pie" and "spy" differ in the way you'd expect, and CH, JH, SH and ZH are distinct.
 
-### Milestone 8: Wire it up and refine (wiring and stress implemented; confirm by ear. GUI to do)
+### Milestone 8: Wire it up and refine (wiring, stress and the web demo implemented; confirm by ear)
 ```
 python -m vocal_synthesis                      # type a sentence, hear it; a blank line quits
 python -m vocal_synthesis.arpabet_to_sound --text "Peter picked a peck of pickled peppers."
@@ -251,8 +251,9 @@ python -m vocal_synthesis.arpabet_to_sound --arpabet "P EH1 P ER0 ."
 
 **To tune by ear:** `STRESS_DURATION`, `STRESS_AMPLITUDE` and `ACCENT_HZ` in `prosody.py`; `UNSTRESSED_ASPIRATION_MS` in `stops.py`. If speech sounds sing-song, lower `ACCENT_HZ`: every word gets an accent, including small words like "of" (CMUdict stresses `AH1 V`), where real speech would leave most of them flat.
 
+**GUI:** a web demo for the portfolio. `api/speak.py` is a Vercel Python function around `vocal_synthesis.web.build_response`, which runs the whole pipeline and returns every stage (normalized words, tags and pronunciations, phoneme timings, the WAV and a spectrogram). `web/` is a React + Vite page that shows them. Run it locally with `python api/speak.py` and `npm run dev` in `web/`. After changing the synthesizer, regenerate `web/public/example.json`.
+
 **Still to do:**
-- The GUI. It just calls `text_to_arpabet` and `arpabet_to_sound`.
 - Possible refinements: no accent on small function words (the, of, a...), and per-word stress for generated words from a model rather than the first-vowel rule.
 
 ---

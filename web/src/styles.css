@@ -1,0 +1,538 @@
+/* A phonetics lab notebook: cool paper, graphite ink, one cobalt pencil. The voiceprint, a heatmap on deep
+   blue, is the only loud thing, and looks the same in both themes.
+
+   Dark mode follows the system unless the visitor picks one with the toggle (data-theme on <html>, set by
+   App.tsx and, before the page draws, by the script in index.html). */
+:root {
+  --paper: #eceeec;
+  --ink: #1d2226;
+  --pencil: #69727a;
+  --rule: #c6ccca;
+  --cobalt: #2546c8;
+  --amber: #b07a12;
+  --error: #a1261b;
+  --field: #f9faf9; /* the text box: a fresh sheet, a shade lighter than the page */
+  --deep: #0a1848; /* the voiceprint's quiet background (HEAT_STOPS in Voiceprint.tsx) */
+  --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --measure: 68ch;
+  color-scheme: light;
+}
+
+/* The same notebook at night: slate instead of paper, chalk instead of graphite, lighter pencils so they
+   keep their contrast. */
+:root[data-theme="dark"] {
+  --paper: #161d24;
+  --ink: #e3e8eb;
+  --pencil: #98a2ab;
+  --rule: #34404b;
+  --cobalt: #8aa2ff;
+  --amber: #e3ae45;
+  --error: #ff8f80;
+  --field: #1f2831;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #161d24;
+    --ink: #e3e8eb;
+    --pencil: #98a2ab;
+    --rule: #34404b;
+    --cobalt: #8aa2ff;
+    --amber: #e3ae45;
+    --error: #ff8f80;
+    --field: #1f2831;
+    color-scheme: dark;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1.0625rem/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 3.5rem 1.5rem 6rem;
+}
+
+a {
+  color: var(--ink);
+  text-decoration-color: var(--rule);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 2px;
+}
+
+a:hover {
+  text-decoration-color: var(--cobalt);
+}
+
+:focus-visible {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 3px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Banner: who made it and the way back to the portfolio, on the voiceprint's blue so it's the same in both
+   themes. Its contents line up with main's column (1040px wide, 1.5rem padding). */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 1.5rem;
+  padding: 0.7rem max(1.5rem, calc((100% - 1040px) / 2 + 1.5rem));
+  background: var(--deep);
+  color: #dfe6f5;
+  font-size: 0.9375rem;
+}
+
+.banner p {
+  margin: 0;
+}
+
+.banner a {
+  color: #fff;
+  font-weight: 600;
+  text-decoration-color: rgb(255 255 255 / 0.35);
+}
+
+.banner a:hover {
+  text-decoration-color: #fff;
+}
+
+.banner a:focus-visible {
+  outline-color: #fff;
+}
+
+/* Masthead: small and plain, so the sentence below is the headline. */
+.masthead h1 {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.masthead p {
+  max-width: var(--measure);
+  margin: 0.25rem 0 0;
+  color: var(--pencil);
+}
+
+.masthead nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  margin-top: 0.75rem;
+}
+
+/* The theme toggle reads as a link beside the others, since it's a quiet preference, not an action. */
+.theme-toggle {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+}
+
+.theme-toggle:hover {
+  text-decoration-color: var(--cobalt);
+}
+
+/* The composer: what you type is set as display type. */
+.composer {
+  margin-top: 3rem;
+}
+
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 2.6em;
+  /* Its own fill, outline and padding, so it reads as a box to type in rather than a heading. */
+  padding: 0.55rem 0.85rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-bottom: 2px solid var(--ink);
+  border-radius: 8px 8px 0 0;
+  background: var(--field);
+  cursor: text;
+  color: var(--ink);
+  font: 400 clamp(1.75rem, 4.2vw, 2.75rem) / 1.2 var(--sans);
+  letter-spacing: -0.01em;
+  resize: vertical;
+  field-sizing: content;
+}
+
+.composer textarea::placeholder {
+  color: var(--pencil);
+  opacity: 0.7;
+}
+
+.composer textarea:hover {
+  border-color: var(--pencil);
+  border-bottom-color: var(--ink);
+}
+
+.composer textarea:focus-visible {
+  outline: none;
+  border-color: var(--cobalt);
+  box-shadow: 0 1px 0 0 var(--cobalt);
+}
+
+.composer-row {
+  display: flex;
+  align-items: baseline;
+  gap: 1.25rem;
+  margin-top: 1rem;
+}
+
+.hint {
+  margin: 0;
+  color: var(--pencil);
+  font-size: 0.9375rem;
+}
+
+.error {
+  margin: 0.75rem 0 0;
+  color: var(--error);
+  font-weight: 600;
+}
+
+button,
+.download {
+  font: 600 1rem/1 var(--sans);
+  border-radius: 999px;
+  padding: 0.7rem 1.4rem;
+  cursor: pointer;
+}
+
+.speak {
+  flex: none;
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.speak:hover:not(:disabled) {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+}
+
+.speak:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The result: transport controls over the voiceprint. */
+.result {
+  margin-top: 3rem;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.transport button,
+.download {
+  border: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.transport button:hover,
+.download:hover {
+  border-color: var(--cobalt);
+  color: var(--cobalt);
+}
+
+.transport button {
+  min-width: 5.5rem;
+}
+
+.duration {
+  margin-left: auto;
+  color: var(--pencil);
+  font-variant-numeric: tabular-nums;
+}
+
+.voiceprint {
+  position: relative;
+  margin: 0;
+}
+
+.voiceprint-scroll {
+  overflow-x: auto;
+  border-top: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+
+.voiceprint-track {
+  position: relative;
+  cursor: pointer;
+}
+
+.voiceprint canvas {
+  display: block;
+}
+
+.voiceprint-track canvas {
+  background: var(--deep);
+}
+
+.waveform {
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.voiceprint-axis {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.voiceprint-axis span {
+  position: absolute;
+  left: 0.4rem;
+  transform: translateY(-50%);
+  padding: 0 0.25rem;
+  border-radius: 3px;
+  background: rgb(10 24 72 / 0.75);
+  color: #dfe6f5;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.phonemes {
+  position: relative;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.phonemes li {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-left: 1px solid var(--rule);
+  font: 400 0.75rem/1 var(--mono);
+  color: var(--pencil);
+  overflow: hidden;
+}
+
+.phonemes li.stressed {
+  color: var(--cobalt);
+  font-weight: 600;
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(29 34 38 / 0.7);
+  pointer-events: none;
+}
+
+/* The pipeline: four numbered steps, since it's a real sequence. */
+.pipeline {
+  margin-top: 4.5rem;
+}
+
+.pipeline h2 {
+  margin: 0 0 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: stage;
+}
+
+.stages > li {
+  counter-increment: stage;
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  column-gap: 1rem;
+  padding: 1.75rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.stages > li::before {
+  content: counter(stage);
+  grid-row: 1 / span 10;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--pencil);
+}
+
+.stages > li > * {
+  grid-column: 2;
+}
+
+.stages h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.stages p {
+  max-width: var(--measure);
+  margin: 0.4rem 0 0;
+}
+
+.normalized {
+  font-style: italic;
+  font-size: 1.25rem;
+}
+
+.stages p.normalized,
+.stages p.arpabet {
+  max-width: none;
+  margin-top: 1rem;
+}
+
+/* Interlinear gloss: word, tag, phonemes, stacked like a linguist's transcription. */
+.gloss {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.75rem;
+  margin-top: 1.25rem;
+}
+
+.gloss-word {
+  display: grid;
+  gap: 0.15rem;
+  padding-left: 0.6rem;
+  border-left: 3px solid var(--rule);
+}
+
+.gloss-text {
+  font-size: 1.25rem;
+  font-style: italic;
+}
+
+.gloss-tag {
+  justify-self: start;
+  color: var(--pencil);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  cursor: help;
+}
+
+.gloss-phonemes {
+  display: flex;
+  gap: 0.4em;
+  font: 400 0.9375rem/1.3 var(--mono);
+}
+
+.stressed {
+  color: var(--cobalt);
+  font-weight: 600;
+}
+
+.source-heteronym {
+  border-left-color: var(--cobalt);
+}
+
+.source-letter_to_arpabet {
+  border-left-color: var(--amber);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pencil);
+  font-size: 0.875rem;
+}
+
+.legend li {
+  padding-left: 0.6rem;
+  border-left: 3px solid var(--rule);
+}
+
+.legend li.source-heteronym {
+  border-left-color: var(--cobalt);
+}
+
+.legend li.source-letter_to_arpabet {
+  border-left-color: var(--amber);
+}
+
+.arpabet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  font: 400 0.9375rem/1.5 var(--mono);
+}
+
+.arpabet .boundary {
+  color: var(--rule);
+}
+
+@media (max-width: 600px) {
+  main {
+    padding-top: 2rem;
+  }
+
+  .composer-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stages > li {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    column-gap: 0.6rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}

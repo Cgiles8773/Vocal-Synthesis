@@ -1,11 +1,14 @@
 __pycache__/
 *.py[cod]
 .venv/
-# WikipediaHomographData cache downloaded by find_h.py
-src/vocal_synthesis/pos_tagger/data/
+# WikipediaHomographData cache downloaded by find_h.py. The trained model next to it
+# (pos_tagger_model.npz) is committed: the web demo needs it, and can't train one on Vercel.
+src/vocal_synthesis/pos_tagger/data/wordids.tsv
 *.pyc
 src/__pycache__/*
 *.egg-info/
-# Cached trained letter to ARPAbet model, written by LetterToArpabet
-src/vocal_synthesis/letter_to_arpabet/data/
+# The trained letter to ARPAbet model (letter_to_arpabet/data/) is committed too, for the web demo.
+# Retrain and commit it again after changing letter_to_arpabet_training.py.
 *.wav
+# Vercel CLI's local project link
+.vercel/
