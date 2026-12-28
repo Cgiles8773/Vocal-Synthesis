@@ -121,3 +121,78 @@ def test_handler_speaks(handler_class):
 def test_handler_refuses_bad_requests(handler_class, body):
     status, payload = call(handler_class, body)
     assert status == 400 and payload["error"]
+
+
+@pytest.fixture(scope="module")
+def local_server():
+    """The desktop app's server (page + /api/speak) on a free port."""
+    import threading
+
+    from vocal_synthesis.server import make_server
+
+    server = make_server()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def post(url: str, body: bytes):
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
+def test_local_server_speaks(local_server):
+    status, payload = post(local_server + "/api/speak", json.dumps({"text": "Hi."}).encode())
+    assert status == 200 and payload["normalized"] == ["hi", "."]
+
+
+def test_local_server_refuses_other_posts(local_server):
+    status, payload = post(local_server + "/somewhere", b"{}")
+    assert status == 404 and payload["error"]
+
+
+def test_local_server_serves_the_built_page(local_server):
+    import urllib.request
+
+    from vocal_synthesis.server import web_dist
+
+    if not (web_dist() / "index.html").exists():
+        pytest.skip("web/dist isn't built (npm run build in web/)")
+    with urllib.request.urlopen(local_server + "/?desktop=1") as response:
+        assert b"Vocal Synthesis" in response.read()
+
+
+def test_bundle_root_is_the_repo_when_running_from_source():
+    from vocal_synthesis.server import bundle_root
+
+    assert (bundle_root() / "nltk_data" / "corpora" / "cmudict.zip").exists()
+
+
+def test_no_length_limit_when_asked():
+    text = "Hello there. " * 40  # well past MAX_TEXT_LENGTH
+    assert len(text) > MAX_TEXT_LENGTH
+    assert build_response(text, max_length=None)["duration_ms"] > 0
+
+
+def test_desktop_server_has_no_text_limit_but_the_dev_server_does(local_server):
+    import threading
+
+    from vocal_synthesis.server import DesktopHandler, make_server
+
+    body = json.dumps({"text": "Hello there. " * 40}).encode()
+    assert post(local_server + "/api/speak", body)[0] == 400  # the default handler, like Vercel
+
+    server = make_server(handler=DesktopHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, payload = post(f"http://127.0.0.1:{server.server_address[1]}/api/speak", body)
+        assert status == 200 and payload["normalized"][:2] == ["hello", "there"]
+    finally:
+        server.shutdown()

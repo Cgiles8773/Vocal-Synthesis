@@ -3,6 +3,9 @@ import { base64ToBytes, type SpeakResponse } from "./api";
 
 // Horizontal scale: enough room that a 60 ms phoneme still has a readable label. Longer sentences scroll.
 const MIN_PX_PER_SECOND = 240;
+// Browsers can't draw a canvas much wider than 32,000 pixels. Very long text (the desktop app has no limit)
+// squeezes to fit instead of going blank.
+const MAX_CANVAS_PIXELS = 32_000;
 const SPECTROGRAM_HEIGHT = 220;
 const WAVEFORM_HEIGHT = 56;
 const KHZ_MARKS = [2, 4, 6];
@@ -41,7 +44,11 @@ export function Voiceprint({ response, samples, currentMs, onSeek }: Props) {
   }, []);
 
   const duration = response.duration_ms;
-  const width = Math.max(viewWidth, Math.round((duration / 1000) * MIN_PX_PER_SECOND));
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.max(
+    viewWidth,
+    Math.min(Math.round((duration / 1000) * MIN_PX_PER_SECOND), Math.floor(MAX_CANVAS_PIXELS / ratio)),
+  );
   const image = useMemo(() => spectrogramImage(response.spectrogram), [response]);
 
   useEffect(() => {

@@ -26,6 +26,10 @@ export type SpeakResponse = {
 
 export const MAX_TEXT_LENGTH = 400; // matches web.py
 
+// The desktop app (src/vocal_synthesis/desktop.py) opens the page with ?desktop=1. There, links open in the
+// browser instead of replacing the app, text has no length limit, and the text box is set smaller.
+export const DESKTOP = new URLSearchParams(window.location.search).has("desktop");
+
 export function isWord(item: Word | Punctuation): item is Word {
   return "word" in item;
 }

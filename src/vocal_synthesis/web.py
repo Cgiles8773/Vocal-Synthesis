@@ -61,14 +61,18 @@ def spectrogram(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarr
     return np.round(db / DB_RANGE * 255).astype(np.uint8)
 
 
-def build_response(text: str) -> dict:
+def build_response(text: str, max_length: int | None = MAX_TEXT_LENGTH) -> dict:
     """Text -> a JSON-ready dict with every stage of the pipeline (see the
-    module docstring). Raises TextError for text that can't be spoken."""
+    module docstring). Raises TextError for text that can't be spoken.
+
+    max_length is the longest text accepted, or None for no limit (the desktop
+    app, where there's no response size limit or hosting bill to protect).
+    """
     text = text.strip()
     if not text:
         raise TextError("Type something to say.")
-    if len(text) > MAX_TEXT_LENGTH:
-        raise TextError(f"Please keep it under {MAX_TEXT_LENGTH} characters.")
+    if max_length is not None and len(text) > max_length:
+        raise TextError(f"Please keep it under {max_length} characters.")
 
     normalized = tn.normalize_as_list(text)
     pronounced = [item for sentence in split_sentences(normalized) for item in pronounce_sentence(sentence)]

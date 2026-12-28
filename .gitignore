@@ -12,3 +12,6 @@ src/__pycache__/*
 *.wav
 # Vercel CLI's local project link
 .vercel/
+# The .exe and PyInstaller's working files (scripts/build_exe.py); publish the .exe as a GitHub release
+/build/
+/dist/

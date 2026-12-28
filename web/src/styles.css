@@ -189,6 +189,14 @@ a:hover {
   field-sizing: content;
 }
 
+/* The desktop app takes any length of text, so the box is set smaller there and scrolls once it's tall. */
+.desktop .composer textarea {
+  max-height: 40vh;
+  font-size: clamp(1.25rem, 2.2vw, 1.6rem);
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
 .composer textarea::placeholder {
   color: var(--pencil);
   opacity: 0.7;

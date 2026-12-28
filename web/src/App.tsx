@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { base64ToBytes, MAX_TEXT_LENGTH, speak, wavSamples, type SpeakResponse } from "./api";
+import { base64ToBytes, DESKTOP, MAX_TEXT_LENGTH, speak, wavSamples, type SpeakResponse } from "./api";
 import { Stages } from "./Stages";
 import { Voiceprint } from "./Voiceprint";
 
 const GITHUB_URL = "https://github.com/Cgiles8773/Vocal-Synthesis";
 const PORTFOLIO_URL = "https://collin-giles-portfolio.vercel.app/";
+const EXTERNAL = DESKTOP ? { target: "_blank", rel: "noreferrer" } : {};
 // After this long without an answer, say why: the first request starts the function and loads the models.
 const SLOW_MS = 2500;
 
@@ -137,7 +138,10 @@ export function App() {
     <>
     <header className="banner">
       <p>Developed by Collin Giles</p>
-      <a href={PORTFOLIO_URL}>Back to portfolio</a>
+      {/* Online, visitors arrive from the portfolio; in the app, they may not have seen it yet. */}
+      <a href={PORTFOLIO_URL} {...EXTERNAL}>
+        {DESKTOP ? "Check out my portfolio" : "Back to portfolio"}
+      </a>
     </header>
     <main>
       <div className="masthead">
@@ -147,7 +151,9 @@ export function App() {
           sound is computed from a model of the human voice, the way 1980s synthesizers like DECtalk did it.
         </p>
         <nav>
-          <a href={GITHUB_URL}>Source code on GitHub</a>
+          <a href={GITHUB_URL} {...EXTERNAL}>
+            Source code on GitHub
+          </a>
           <button type="button" className="theme-toggle" onClick={toggleTheme}>
             {theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           </button>
@@ -167,7 +173,7 @@ export function App() {
         <textarea
           id="text"
           value={text}
-          maxLength={MAX_TEXT_LENGTH}
+          maxLength={DESKTOP ? undefined : MAX_TEXT_LENGTH}
           rows={2}
           placeholder="Type a sentence to hear it."
           onChange={(e) => setText(e.target.value)}
@@ -184,8 +190,8 @@ export function App() {
           </button>
           <p className="hint" aria-live="polite">
             {status === "slow"
-              ? "Starting the synthesizer. The first sentence takes a few seconds while it loads its dictionary and models."
-              : remaining < 60
+              ? "Working on it. The first sentence takes a few seconds while the dictionary and models load, and long text takes longer."
+              : !DESKTOP && remaining < 60
                 ? `${remaining} characters left`
                 : "Press Enter to speak. Try a question, a number or a word you made up."}
           </p>

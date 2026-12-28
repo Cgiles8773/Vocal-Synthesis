@@ -9,9 +9,16 @@ dependencies = ["numpy", "nltk"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# The desktop app (python -m vocal_synthesis.desktop)
+desktop = ["pywebview"]
+# Building it as an .exe (scripts/build_exe.py)
+build = ["pywebview", "pyinstaller", "pillow"]
 
 [project.scripts]
 vocal-synth = "vocal_synthesis.__main__:main"
+
+[project.gui-scripts]
+vocal-synth-app = "vocal_synthesis.desktop:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
